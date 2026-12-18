@@ -46,9 +46,10 @@ function catchCandidates(chestPos: Coord, memory: FogMemory): { tile: Coord; cov
  * one; a visible Thief within reach is intercepted first. ~10% random.
  *
  * `idle: 'probe'` makes the Guard drift toward the nearest chest when no
- * alarm is ringing instead of standing still.
+ * alarm is ringing instead of standing still. `idle: 'scan'` does the same
+ * but periodically raises its lantern to reveal a wider area first.
  */
-export function createGuardBrain(rng: Rng, idle: 'wait' | 'probe' = 'wait'): GuardBrain {
+export function createGuardBrain(rng: Rng, idle: 'wait' | 'probe' | 'scan' = 'wait'): GuardBrain {
   return (view, memory) => {
     memory.observe(view);
     if (view.role !== 'guard') return null;
@@ -109,8 +110,12 @@ export function createGuardBrain(rng: Rng, idle: 'wait' | 'probe' = 'wait'): Gua
       return { type: 'wait' };
     }
 
-    // 3. Idle: hold position, or probe toward the nearest chest.
-    if (idle === 'probe') {
+    // 3. Idle: hold position, probe toward the nearest chest, or scan with a
+    // lantern first ('scan' persona spends lanterns to spot the Thief early).
+    if (idle === 'scan' && view.self.lanternsLeft > 0 && rng.chance(0.35)) {
+      return { type: 'lantern' };
+    }
+    if (idle !== 'wait') {
       let bestChest: { pos: { x: number; y: number } } | null = null;
       let bestDist = Number.POSITIVE_INFINITY;
       for (const chest of view.chests) {

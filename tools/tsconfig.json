@@ -11,7 +11,8 @@
     ]
   },
   "include": [
-    "sim.ts"
+    "sim.ts",
+    "smoke.ts"
   ],
   "references": [
     {

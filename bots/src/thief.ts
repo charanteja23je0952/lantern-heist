@@ -20,6 +20,7 @@ export type ThiefBrain = (view: View, memory: FogMemory) => Action | null;
 export function createThiefBrain(
   rng: Rng,
   chestMode: 'nearest' | 'seeded' = 'nearest',
+  opts: { readonly allowLantern?: boolean; readonly decoy?: 'never' | 'bluff' } = {},
 ): ThiefBrain {
   let targetChest: ChestId | null = null;
 
@@ -28,7 +29,7 @@ export function createThiefBrain(
     if (view.role !== 'thief') return null;
     const thiefView = view as ThiefView;
 
-    if (rng.chance(0.1)) return randomAction(view, memory, rng, false);
+    if (rng.chance(0.1)) return randomAction(view, memory, rng, opts.allowLantern ?? false);
 
     if (targetChest === null || !view.chests.some((c) => c.id === targetChest)) {
       targetChest = pickTargetChest(thiefView, memory, chestMode, rng).id;
@@ -40,6 +41,17 @@ export function createThiefBrain(
     // an in-progress pick, since Pick never moves the Thief.
     if (manhattan(view.self.pos, chest.pos) === 1) {
       return { type: 'pick', chest: chest.id };
+    }
+
+    // Decoy bluffer: while travelling, occasionally burn a decoy on a chest it
+    // is not targeting (A6 still applies — the engine sanitizes violations).
+    if (opts.decoy === 'bluff' && view.thief.decoysLeft > 0 && rng.chance(0.25)) {
+      const bluffs = view.chests.filter(
+        (c) =>
+          c.id !== chest.id &&
+          !(view.thief.pickChest === c.id && view.thief.pickProgress > 0),
+      );
+      if (bluffs.length > 0) return { type: 'decoy', chest: rng.pick(bluffs).id };
     }
 
     const best = nearestPath(memory, view.self.pos, tilesNextTo(chest.pos, memory));

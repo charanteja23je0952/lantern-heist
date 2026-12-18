@@ -20,6 +20,7 @@ import {
 } from '@lantern-heist/engine';
 
 const MATCHES = 200;
+const BOT_IDS = ['camper', 'rusher', 'responder', 'decoyBluffer'] as const;
 const MAX_SUBMITS_PER_MATCH = 200; // 3 rounds x 30 turns max, plus slack
 
 /** Fields that must never appear in a Guard view (V3, AL8). */
@@ -74,7 +75,7 @@ const outcomes = new Map<string, number>();
 
 for (let i = 0; i < MATCHES; i++) {
   const humanRole = i % 2 === 0 ? 'thief' : 'guard';
-  const botId = i % 2 === 0 ? 'rusher' : 'camper';
+  const botId = BOT_IDS[i % BOT_IDS.length]!;
   const session = createLocalSession({ humanRole, botId, seed: `smoke-${i}` });
   const rng = createRng(`human-${i}`);
 
@@ -86,7 +87,7 @@ for (let i = 0; i < MATCHES; i++) {
     if (view.result !== null) {
       // Round ended: replay must exist and the match must progress or finish.
       const replay = session.getReplay();
-      assert.ok(replay !== null, `match ${i}: getReplay() null after round end`);
+      assert.ok(replay, `match ${i}: getReplay() null after round end`);
       assert.ok(replay.turns.length > 0, `match ${i}: replay has no turns`);
       assert.equal(replay.result.outcome, view.result.outcome);
       totalRounds++;

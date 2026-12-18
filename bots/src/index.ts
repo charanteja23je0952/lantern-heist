@@ -1,5 +1,5 @@
 /**
- * Bot interface & implementations (camper, responder, rusher, decoyBluffer).
+ * Bot interface & implementations (camper, rusher, responder, decoyBluffer).
  * Bots MUST depend only on `View` from `viewFor()`, never `GameState`.
  */
 
@@ -59,9 +59,41 @@ export function createRusher(seed: string): Bot {
   );
 }
 
+/**
+ * The responder Guard: same alarm response as the camper, but scans with its
+ * lantern while idle to spot the Thief early. As a Thief it plays a plain
+ * nearest-chest rush.
+ */
+export function createResponder(seed: string): Bot {
+  const rng = createRng(seed);
+  return compose(
+    'responder',
+    seed,
+    createGuardBrain(rng.fork('guard'), 'scan'),
+    createThiefBrain(rng.fork('thief'), 'nearest'),
+  );
+}
+
+/**
+ * The decoy-bluffer Thief: rushes a chest like the rusher but spends decoys on
+ * other chests while travelling, filling the Guard's view with fake alarms.
+ * As a Guard it camps like the camper.
+ */
+export function createDecoyBluffer(seed: string): Bot {
+  const rng = createRng(seed);
+  return compose(
+    'decoyBluffer',
+    seed,
+    createGuardBrain(rng.fork('guard'), 'wait'),
+    createThiefBrain(rng.fork('thief'), 'seeded', { decoy: 'bluff' }),
+  );
+}
+
 const REGISTRY: Readonly<Record<string, (seed: string) => Bot>> = {
   camper: createCamper,
   rusher: createRusher,
+  responder: createResponder,
+  decoyBluffer: createDecoyBluffer,
 };
 
 /** Instantiate a bot by id with its own seeded RNG stream. Throws on unknown ids. */
