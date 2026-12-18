@@ -124,6 +124,20 @@ test('opening a chest on the last allowed turn beats the timeout (step 5 before 
   assert.equal(next.result?.chestOpened, 'A');
 });
 
+test('a catch on turn 30 wins by catch, not timeout (step 4 before step 8)', () => {
+  const state = makeState({
+    thiefPos: { x: 5, y: 4 },
+    guardPos: { x: 4, y: 4 }, // adjacent: catches on the final turn
+    turn: 30,
+    maxTurns: 30,
+  });
+  const next = resolveTurn(state, { type: 'wait' }, { type: 'wait' }, CFG);
+  assert.equal(next.phase, 'finished');
+  assert.equal(next.result?.outcome, 'caught');
+  assert.equal(next.result?.winnerId, 'p2');
+  assert.equal(next.result?.turns, 30);
+});
+
 test('reaching maxTurns without a win is a timeout for the Guard (R1)', () => {
   const state = makeState({ thiefPos: { x: 5, y: 4 }, guardPos: { x: 0, y: 0 }, turn: 30, maxTurns: 30 });
   const next = resolveTurn(state, { type: 'wait' }, { type: 'wait' }, CFG);

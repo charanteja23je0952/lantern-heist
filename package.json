@@ -20,7 +20,8 @@
     "test": "tsc -b engine bots && npm test --workspaces --if-present",
     "dev:client": "npm run build:engine && npm run dev --workspace=@lantern-heist/client --if-present",
     "dev:server": "npm run build:engine && npm run dev --workspace=@lantern-heist/server --if-present",
-    "sim": "tsc -b engine bots && npm run sim --workspace=@lantern-heist/tools --"
+    "sim": "tsc -b engine bots && npm run sim --workspace=@lantern-heist/tools --",
+    "smoke": "tsc -b engine bots && npm run smoke --workspace=@lantern-heist/tools --"
   },
   "devDependencies": {
     "typescript": "^5.6.0"

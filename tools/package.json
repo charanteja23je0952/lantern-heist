@@ -13,6 +13,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "sim": "tsx sim.ts"
+    "sim": "tsx sim.ts",
+    "smoke": "tsx smoke.ts"
   }
 }

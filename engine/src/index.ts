@@ -20,6 +20,25 @@ export {
   sectorOf,
 } from './resolve.js';
 export { viewFor } from './view.js';
+export {
+  bfsDistances,
+  coordEquals,
+  coordKey,
+  findPath,
+  gridDistance,
+  inBounds,
+  isNextTo,
+  isWalkable,
+  neighbours,
+  pathDistance,
+  pathForMove,
+  shortestPath,
+  tileAt,
+  walkableNeighbours,
+} from './pathing.js';
+export type { DistanceMap, TileGrid } from './pathing.js';
+export { createRng, hashSeed, roundSeed } from './rng.js';
+export type { Rng } from './rng.js';
 
 import type { CreateLocalSession, LocalSession, LocalSessionOptions } from './types.js';
 
