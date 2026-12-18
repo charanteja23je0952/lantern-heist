@@ -1,0 +1,18 @@
+{
+  "name": "@lantern-heist/tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lantern-heist/engine": "*",
+    "@lantern-heist/bots": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "sim": "tsx sim.ts"
+  }
+}

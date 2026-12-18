@@ -1,0 +1,30 @@
+# Contract between engine (A) and client (B)
+
+Source of truth: `engine/src/types.ts` and `engine/src/config.ts`, built from Rules Spec v3.1.
+Do not change either file without telling the other person first.
+
+## The one rule
+Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `TurnRecord` or `ReplayPayload` before the round ends.
+
+## What B receives
+- `View` is `ThiefView | GuardView`. Narrow on `view.role`. Thief-only data lives in `view.thief`, Guard-only data in `view.guard`.
+- `visibleTiles` are the tiles in vision right now. B builds the dim terrain memory from earlier views (S5).
+- `chests` are plain pins (always known). They carry no pick progress.
+- `alarms` are `{chest, status, turnsLeft}`. Real and fake alarms look identical. The Thief's private labels are in `view.thief.alarmLabels`.
+- `events` list what the player may know happened last turn: their own action, the opponent's lantern glow, an alarm trigger or refresh (flash the banner), an alarm cleared. Use them for the reveal pause. They never include the opponent's action or path.
+- `reachable` are the tiles the player can move to this turn, for tap-to-move highlights (Thief: 1 step; Guard: 1 or 2 steps).
+- `opponent` is set only when the opponent is in vision or raised a lantern this turn.
+- Draw the whole 15 by 15 board. The Thief lantern radius is 7, so a smaller camera would clip it.
+
+## Actions (one per turn)
+`move` (a path of 1 step for the Thief, 1 or 2 for the Guard), `pick` (Thief, needs a chest next to you), `lantern`, `decoy` (Thief, names a chest), `wait`.
+A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
+
+## Sessions
+- Vs-bot: `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
+- Online: send `{type:'lock', turn, action}` only when the player presses Lock In. The server answers with `{type:'view', view}`.
+
+## Open questions for the contract session
+1. Do you need anything else in `events` for animation? (Add it now, not later.)
+2. Is `lockedIn` on `self` enough for the Lock In button state?
+3. Which constants does the client read from `DEFAULT_CONFIG`? (Suggested: gridSize, turnSeconds, revealMs, visionBase, lantern radii, pickTurns.)

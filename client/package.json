@@ -1,0 +1,13 @@
+{
+  "name": "@lantern-heist/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lantern-heist/engine": "*",
+    "@lantern-heist/bots": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}
