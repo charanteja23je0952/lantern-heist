@@ -1,0 +1,66 @@
+{
+  "configVersion": "3.1.0",
+  "roundNumber": 1,
+  "turn": 1,
+  "maxTurns": 30,
+  "phase": "active",
+  "deadlineMs": 1767225608000,
+  "role": "guard",
+  "self": {
+    "id": "p2",
+    "pos": { "x": 7, "y": 7 },
+    "lanternsLeft": 5,
+    "lockedIn": false
+  },
+  "visibleTiles": [
+    { "pos": { "x": 7, "y": 5 }, "type": "open" },
+    { "pos": { "x": 6, "y": 6 }, "type": "tree" },
+    { "pos": { "x": 7, "y": 6 }, "type": "open" },
+    { "pos": { "x": 8, "y": 6 }, "type": "open" },
+    { "pos": { "x": 5, "y": 7 }, "type": "open" },
+    { "pos": { "x": 6, "y": 7 }, "type": "open" },
+    { "pos": { "x": 7, "y": 7 }, "type": "open" },
+    { "pos": { "x": 8, "y": 7 }, "type": "open" },
+    { "pos": { "x": 9, "y": 7 }, "type": "open" },
+    { "pos": { "x": 6, "y": 8 }, "type": "open" },
+    { "pos": { "x": 7, "y": 8 }, "type": "open" },
+    { "pos": { "x": 8, "y": 8 }, "type": "open" },
+    { "pos": { "x": 7, "y": 9 }, "type": "open" }
+  ],
+  "chests": [
+    {
+      "id": "A",
+      "pos": { "x": 5, "y": 3 }
+    },
+    {
+      "id": "B",
+      "pos": { "x": 12, "y": 8 }
+    },
+    {
+      "id": "C",
+      "pos": { "x": 5, "y": 11 }
+    }
+  ],
+  "opponent": null,
+  "opponentConnected": true,
+  "alarms": [],
+  "events": [],
+  "reachable": [
+    { "x": 7, "y": 6 },
+    { "x": 7, "y": 5 },
+    { "x": 8, "y": 6 },
+    { "x": 8, "y": 7 },
+    { "x": 9, "y": 7 },
+    { "x": 8, "y": 8 },
+    { "x": 7, "y": 8 },
+    { "x": 7, "y": 9 },
+    { "x": 6, "y": 8 },
+    { "x": 6, "y": 7 },
+    { "x": 5, "y": 7 }
+  ],
+  "result": null,
+  "guard": {
+    "earlyPing": null,
+    "footprints": []
+  }
+}

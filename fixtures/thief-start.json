@@ -1,0 +1,54 @@
+{
+  "configVersion": "3.1.0",
+  "roundNumber": 1,
+  "turn": 1,
+  "maxTurns": 30,
+  "phase": "active",
+  "deadlineMs": 1767225608000,
+  "role": "thief",
+  "self": {
+    "id": "p1",
+    "pos": { "x": 14, "y": 14 },
+    "lanternsLeft": 3,
+    "lockedIn": false
+  },
+  "visibleTiles": [
+    { "pos": { "x": 14, "y": 12 }, "type": "open" },
+    { "pos": { "x": 13, "y": 13 }, "type": "open" },
+    { "pos": { "x": 14, "y": 13 }, "type": "open" },
+    { "pos": { "x": 12, "y": 14 }, "type": "open" },
+    { "pos": { "x": 13, "y": 14 }, "type": "open" },
+    { "pos": { "x": 14, "y": 14 }, "type": "open" }
+  ],
+  "chests": [
+    {
+      "id": "A",
+      "pos": { "x": 5, "y": 3 }
+    },
+    {
+      "id": "B",
+      "pos": { "x": 12, "y": 8 }
+    },
+    {
+      "id": "C",
+      "pos": { "x": 5, "y": 11 }
+    }
+  ],
+  "opponent": null,
+  "opponentConnected": true,
+  "alarms": [],
+  "events": [],
+  "reachable": [
+    { "x": 14, "y": 13 },
+    { "x": 13, "y": 14 }
+  ],
+  "result": null,
+  "thief": {
+    "decoysLeft": 2,
+    "pickChest": null,
+    "pickProgress": 0,
+    "alarmLabels": [],
+    "footstep": null,
+    "heard": false
+  }
+}
