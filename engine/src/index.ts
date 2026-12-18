@@ -40,14 +40,6 @@ export type { DistanceMap, TileGrid } from './pathing.js';
 export { createRng, hashSeed, roundSeed } from './rng.js';
 export type { Rng } from './rng.js';
 
-import type { CreateLocalSession, LocalSession, LocalSessionOptions } from './types.js';
-
-/**
- * Vs-bot local session wires engine + bots together; implement in client/src/net/localSession.ts
- * (or a separate adapter) to keep @lantern-heist/engine free of bot dependencies.
- */
-export const createLocalSession: CreateLocalSession = (
-  _options: LocalSessionOptions,
-): LocalSession => {
-  throw new Error('createLocalSession is not implemented yet');
-};
+// NOTE: createLocalSession lives in @lantern-heist/bots (it needs both the
+// engine and the bots, so the engine cannot export it without a circular
+// dependency). Import it from there, not from this package.

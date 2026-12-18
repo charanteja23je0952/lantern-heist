@@ -78,7 +78,11 @@ The engine exposes:
 - `resolveTurn(state, thiefAction, guardAction)`
 - `viewFor(state, role)`
 - `createMatch(options)`
-- `createLocalSession(options)`
+
+`createLocalSession(options)` is exported from **`@lantern-heist/bots`**, not the
+engine: it needs both packages and the engine cannot import bots. Its five method
+names are frozen: `getView`, `submitAction`, `getReplay`, `getMatchState`,
+`nextRound`, `restart`.
 
 Only `View` objects may be sent to the client or bots.
 `GameState` remains engine/server-side.

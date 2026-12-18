@@ -51,7 +51,7 @@ npm run build
 - Branches: `a/engine-mapgen`, `b/client-fog`, etc. Short PRs; avoid leaving work unmerged > ~3 hours.
 - Commit prefixes: `engine:`, `bots:`, `server:`, `client:`, `infra:`, `docs:`.
 - Tags: `v0-vs-bot` (end of Day 1), `submit` (final submission build).
-- Day 2 hand-off: A exports `createLocalSession()` matching the `CreateLocalSession` signature in `engine/src/types.ts` for B's `client/src/net/localSession.ts`.
+- Day 2 hand-off: `createLocalSession()` is exported from `@lantern-heist/bots` (not the engine) matching the `CreateLocalSession` signature in `engine/src/types.ts`, for B's `client/src/net/localSession.ts`. Method names are frozen: `getView`, `submitAction`, `getReplay`, `getMatchState`, `nextRound`, `restart`.
 
 ## Play & UI
 
