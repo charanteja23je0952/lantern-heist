@@ -29,6 +29,8 @@ export interface DrawOptions {
   /** Animation clock in ms (for the slow lantern pulse; < 3 pulses per second). */
   timeMs: number;
   reduceMotion: boolean;
+  /** Previously explored terrain, retained locally for fog-of-war memory (S5). */
+  rememberedTiles?: readonly { pos: Coord; type: 'open' | 'rock' | 'tree' | 'chest' }[];
 }
 
 export function tileSizeFor(canvas: HTMLCanvasElement): number {
@@ -37,20 +39,25 @@ export function tileSizeFor(canvas: HTMLCanvasElement): number {
 
 export function draw(ctx: CanvasRenderingContext2D, opts: DrawOptions): void {
   const { view, selected, timeMs, reduceMotion } = opts;
+  const known = new Map<string, { pos: Coord; type: 'open' | 'rock' | 'tree' | 'chest' }>();
+  for (const tile of opts.rememberedTiles ?? []) known.set(`${tile.pos.x},${tile.pos.y}`, tile);
+  for (const tile of view.visibleTiles) known.set(`${tile.pos.x},${tile.pos.y}`, tile);
   const size = ctx.canvas.width / N;
   const center = (p: Coord) => ({ x: p.x * size + size / 2, y: p.y * size + size / 2 });
 
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
-  // Visible tiles
-  for (const t of view.visibleTiles) {
+  // Previously explored tiles remain visible but dim (S5); current vision is brighter.
+  const visible = new Set(view.visibleTiles.map(t => `${t.pos.x},${t.pos.y}`));
+  for (const t of known.values()) {
     const x = t.pos.x * size;
     const y = t.pos.y * size;
-    ctx.fillStyle = COLORS.seen;
+    const isCurrent = visible.has(`${t.pos.x},${t.pos.y}`);
+    ctx.fillStyle = isCurrent ? COLORS.seen : '#0d1525';
     ctx.fillRect(x, y, size, size);
     if (t.type === 'rock') {
-      ctx.fillStyle = COLORS.rock;
+      ctx.fillStyle = isCurrent ? COLORS.rock : '#303949';
       ctx.beginPath();
       ctx.moveTo(x + size * 0.2, y + size * 0.8);
       ctx.lineTo(x + size * 0.5, y + size * 0.2);
@@ -58,12 +65,12 @@ export function draw(ctx: CanvasRenderingContext2D, opts: DrawOptions): void {
       ctx.closePath();
       ctx.fill();
     } else if (t.type === 'tree') {
-      ctx.fillStyle = COLORS.tree;
+      ctx.fillStyle = isCurrent ? COLORS.tree : '#142c24';
       ctx.beginPath();
       ctx.arc(x + size / 2, y + size / 2, size * 0.32, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.strokeStyle = isCurrent ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.025)';
     ctx.strokeRect(x, y, size, size);
   }
 

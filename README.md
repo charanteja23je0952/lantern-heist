@@ -56,7 +56,29 @@ npm run build
 ## Play & UI
 
 <!-- Owner: B -->
-_TBD — controls, how to play, accessibility notes._
+
+### Play locally against a bot
+
+1. Install dependencies with `npm install` (Node.js 20 or newer).
+2. Start the browser client with `npm run dev:client` and open the local URL printed by Vite.
+3. Choose Thief or Guard, select a bot strategy, and start a match. The local browser mode uses `createLocalSession()` from `@lantern-heist/bots`; no server or network connection is required.
+4. Tap a highlighted destination to plan a move, or choose Pick, Lantern, Decoy, or Wait. Press **Lock In** to commit. Actions resolve simultaneously against the bot.
+
+### Controls and objectives
+
+- **Thief:** reach a chest and pick its lock for four consecutive turns. Decoys can create misleading alarms; lanterns briefly expand vision.
+- **Guard:** interpret alarms and catch the Thief by ending a turn on their tile or an adjacent tile.
+- Each turn has an eight-second decision window. If it expires, the client submits Wait. A 1.5-second reveal pause follows each resolved turn.
+- Previously explored terrain remains dimly visible; current vision is brighter. Chest pins are always shown. Hidden opponent actions and paths are never displayed.
+- After a round, the client displays the result and the locally available turn-record replay. Continue to the next match round when available.
+
+### Accessibility and presentation
+
+The board is rendered on a 15×15 canvas and supports pointer/touch tile selection. Action controls are regular HTML buttons with visible selected/disabled states; status updates use a polite live region. The interface responds to `prefers-reduced-motion` and avoids relying on colour alone for alarm symbols (ringing `!`, empty `0`). The board is designed to remain usable on narrow mobile screens as well as desktop.
+
+### Scope
+
+The current browser implementation is local vs-bot play. The WebSocket message contract is documented in `docs/contract.md`; online room joining is not presented as a working client feature yet.
 
 ## Run & Deploy
 
