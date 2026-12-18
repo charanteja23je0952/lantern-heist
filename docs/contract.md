@@ -28,3 +28,57 @@ A lantern turn does not move you. A decoy is only an alarm trigger, so there are
 1. Do you need anything else in `events` for animation? (Add it now, not later.)
 2. Is `lockedIn` on `self` enough for the Lock In button state?
 3. Which constants does the client read from `DEFAULT_CONFIG`? (Suggested: gridSize, turnSeconds, revealMs, visionBase, lantern radii, pickTurns.)
+
+## Finalized client-engine contract
+
+### 1. Events
+Keep the existing four `VisibleEvent` variants:
+- `self_action`
+- `opponent_glow`
+- `alarm_trigger`
+- `alarm_empty`
+
+No additional events are required for the initial client implementation.
+
+Events describe only information visible to the receiving player.
+They must never expose hidden opponent actions, paths or resources.
+
+### 2. lockedIn
+`ViewSelf.lockedIn` is sufficient for the Lock In button.
+
+- `true`: the local player has submitted their action.
+- `false` or `undefined`: no action has been locked in.
+
+The opponent's lock status must never be exposed.
+
+### 3. Client-accessible constants
+The client can import `DEFAULT_CONFIG` directly from `@lantern-heist/engine`.
+
+The initial UI should use:
+
+- `gridSize`
+- `centre`
+- `maxTurns`
+- `turnSeconds`
+- `revealMs`
+- `visionBase`
+- `lanternThief`
+- `lanternGuard`
+- `thiefSpeed`
+- `guardSpeed`
+- `pickTurns`
+
+The engine remains the source of truth for all gameplay rules.
+The client must not independently implement gameplay calculations.
+
+### Public API
+The engine exposes:
+
+- `createRound(options)`
+- `resolveTurn(state, thiefAction, guardAction)`
+- `viewFor(state, role)`
+- `createMatch(options)`
+- `createLocalSession(options)`
+
+Only `View` objects may be sent to the client or bots.
+`GameState` remains engine/server-side.
