@@ -111,7 +111,7 @@ export function validateConfig(config: GameConfig): void {
   }
   if (config.chestDistMin > config.chestDistMax) fail('chestDistMin must not exceed chestDistMax');
   if (config.obstaclesMin > config.obstaclesMax) fail('obstaclesMin must not exceed obstaclesMax');
-  if (config.chestCount < 1) fail('chestCount must be at least 1');
+  if (config.chestCount < 1 || config.chestCount > 3) fail('chestCount must be 1 to 3 (ChestId has only A, B, C)');
   if (config.minPickSquares < 1 || config.minPickSquares > 4) fail('minPickSquares must be 1 to 4');
   if (config.decoyDelay < 0 || config.earlyPingTurn < 0 || config.footstepRadius < 0) fail('delays and radii cannot be negative');
   if (config.afkLimit < 1) fail('afkLimit must be at least 1');
