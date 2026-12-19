@@ -21,8 +21,8 @@ Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `
 A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
 
 ## Sessions
-- Vs-bot: `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
-- Online: send `{type:'lock', turn, action}` only when the player presses Lock In. The server answers with `{type:'view', view}`.
+- **Vs-bot (shipped):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
+- **Online WebSocket (design only — not shipped):** send `{type:'lock', turn, action}` only when the player presses Lock In. The server would answer with `{type:'view', view}`. No WebSocket server or online room client was implemented for this submission.
 
 ## Open questions for the contract session
 1. Do you need anything else in `events` for animation? (Add it now, not later.)

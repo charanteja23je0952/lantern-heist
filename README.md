@@ -9,8 +9,8 @@ Two-player, simultaneous-turn, winter fog-of-war stealth game (Thief vs. Guard) 
 | `engine/` | **A** | Shared pure TS (no DOM, no Node-only APIs in `src/`). B reads only. |
 | `bots/` | **A** | Bots read `View` from `viewFor()` only (never `GameState`). |
 | `tools/` | **A** | Bot-vs-bot balance runner (`sim.ts`); outputs CSV/JSON to `docs/balance/`. |
-| `server/` | **A** | WebSocket server, rooms, timers, rejoin, AFK. |
-| `infra/` | **A** | Dockerfile, deploy scripts, AWS (`wss://`) setup. |
+| `server/` | **A** | Unimplemented stub (online rooms were not shipped; vs-bot only). |
+| `infra/` | **A** | Deployment notes (AWS Amplify config lives in root `amplify.yml`). |
 | `client/` | **B** | Vite + TS browser client. |
 | `fixtures/` | **B** | Hand-written `View` JSON fixtures matching `engine/src/types.ts`. |
 | `client/public/assets/` | **B** | CC0 or licensed art/audio with `CREDITS.md`. |
@@ -36,7 +36,7 @@ npm run build
 
 - `npm run build:engine` — compile `@lantern-heist/engine` to `engine/dist/`
 - `npm run dev:client` — start client dev server (once B adds Vite config & script in `client/`)
-- `npm run dev:server` — start WebSocket server (once A adds dev script in `server/`)
+- `npm run dev:server` — runs the unimplemented `server/` stub (prints a not-implemented note)
 - `npm run sim` — run bot-vs-bot balance simulation (once A implements `tools/sim.ts`)
 
 ## Day 1 first-push checklist
@@ -68,7 +68,7 @@ npm run build
 
 - **Thief:** reach a chest and pick its lock for four consecutive turns. Decoys can create misleading alarms; lanterns briefly expand vision.
 - **Guard:** interpret alarms and catch the Thief by ending a turn on their tile or an adjacent tile.
-- Each turn has an eight-second decision window. If it expires, the client submits Wait. A 1.5-second reveal pause follows each resolved turn.
+- There is no turn timer in local vs-bot mode (take as long as you need before pressing **Lock In**). A 1.5-second reveal pause follows each resolved turn.
 - Previously explored terrain remains dimly visible; current vision is brighter. Chest pins are always shown. Hidden opponent actions and paths are never displayed.
 - After a round, the client displays the result and the locally available turn-record replay. Continue to the next match round when available.
 
@@ -83,4 +83,39 @@ The current browser implementation is local vs-bot play. The WebSocket message c
 ## Run & Deploy
 
 <!-- Owner: A -->
-_TBD — local server run command, Docker build, AWS deployment notes._
+
+**Live URL (AWS Amplify Hosting):** _TBD — replace with deployed `https://...amplifyapp.com` URL after deploying._
+
+**Scope note:** This submission ships **play-vs-bot only**. `npm run build` compiles the pure TypeScript `engine/` and `bots/` packages and bundles `createLocalSession()` from `@lantern-heist/bots` directly into `client/dist/` (with relative `base: './'` paths in `client/vite.config.ts`). No backend server or WebSocket connection is required.
+
+### Local commands (Node.js `>= 20`)
+
+Run from the repository root:
+
+```bash
+npm install          # install all workspaces
+npm run dev:client   # build engine and start Vite dev server (local play vs bot)
+npm run build        # compile engine, bots, server stub, and static client/dist/
+npm run sim          # run bot-vs-bot balance sim (writes docs/balance/sim-*.json/csv)
+npm run smoke        # run 200-match smoke test against @lantern-heist/engine & bots
+```
+
+Additional checks: `npm run typecheck` and `npm test`. To preview the exact production bundle locally without a server, run `npm run preview --workspace=@lantern-heist/client`.
+
+For `npm run sim` flags (e.g. `--rounds`, `--set`, `--steady-pick`), run `npm run sim -- --help`.
+
+### Deploy static client on AWS Amplify Hosting
+
+**Option 1 — Connect GitHub repo (uses [amplify.yml](amplify.yml)):**
+
+1. Open the **AWS Amplify Console** and choose **Create new app** → **GitHub**.
+2. Select this repository and branch (`main`).
+3. Amplify auto-detects `amplify.yml` (`npm ci`, `npm run build`, artifact directory `client/dist`). Confirm the build image uses **Node.js 20+** (set via **App settings → Build settings** if needed).
+4. Deploy, open the generated `https://...amplifyapp.com` URL, and play one quick round vs bot to verify the live site loads with zero server calls.
+
+**Option 2 — Manual upload (no repo connection needed):**
+
+1. Run `npm install` and `npm run build` locally.
+2. Zip the **contents** of `client/dist/` (`index.html` and `assets/` at the root of the zip).
+3. In **AWS Amplify Console**, choose **Create new app** → **Deploy without Git provider**, drag in the zip, and deploy.
+4. Open the generated HTTPS URL, play one round to verify, and paste the live URL above.

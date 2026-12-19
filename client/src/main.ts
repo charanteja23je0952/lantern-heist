@@ -14,7 +14,6 @@ let selected: Coord | null = null;
 let chosen: Action | null = null;
 let screen: 'home' | 'help' | 'game' | 'result' = 'home';
 let helpReturnScreen: 'home' | 'game' = 'home';
-let remainingMs = DEFAULT_CONFIG.turnSeconds * 1000;
 let revealUntil = 0;
 let replay: ReplayPayload | null = null;
 let remembered = new Map<string, { pos: Coord; type: 'open' | 'rock' | 'tree' | 'chest' }>();
@@ -33,14 +32,14 @@ app.innerHTML = `
         <label for="bot">Opponent strategy</label><select id="bot"><option value="camper">Camper</option><option value="rusher">Rusher</option><option value="responder">Responder</option><option value="decoyBluffer">Decoy bluffer</option></select>
         <button id="start" class="primary wide">Start local match <span>→</span></button>
       </div>
-      <div class="feature-row"><div><b>15×15</b><small>GRID</small></div><div><b>8 SEC</b><small>PER TURN</small></div><div><b>VS BOT</b><small>LOCAL PLAY</small></div></div>
+      <div class="feature-row"><div><b>15×15</b><small>GRID</small></div><div><b>NO LIMIT</b><small>TURN TIMER</small></div><div><b>VS BOT</b><small>LOCAL PLAY</small></div></div>
     </section>
     <section id="help" class="screen hidden">
       <button class="back" id="helpBack">← Back</button><div class="eyebrow">FIELD MANUAL</div><h1>How to <em>play.</em></h1>
-      <div class="panel rules"><h3>Thief</h3><p>Reach a chest, stand next to it, then pick its lock for <b>${DEFAULT_CONFIG.pickTurns} consecutive turns</b>. Use decoys to create false alarms and lanterns to briefly expand your vision.</p><h3>Guard</h3><p>Listen for alarms, move quickly, and finish a turn on or next to the Thief to catch them. A lantern reveals a wider area for one turn.</p><h3>Every turn</h3><p>Choose one action, then press <b>Lock In</b>. Both sides act simultaneously. You have ${DEFAULT_CONFIG.turnSeconds} seconds to decide; a timeout submits Wait. Previously explored terrain stays dimly visible.</p><h3>Controls</h3><p>Tap a highlighted tile to move. Use the action buttons for Pick, Lantern, Decoy or Wait. Your opponent's hidden action and path are never shown.</p></div>
+      <div class="panel rules"><h3>Thief</h3><p>Reach a chest, stand next to it, then pick its lock for <b>${DEFAULT_CONFIG.pickTurns} consecutive turns</b>. Use decoys to create false alarms and lanterns to briefly expand your vision.</p><h3>Guard</h3><p>Listen for alarms, move quickly, and finish a turn on or next to the Thief to catch them. A lantern reveals a wider area for one turn.</p><h3>Every turn</h3><p>Choose one action, then press <b>Lock In</b>. Both sides act simultaneously. There is no turn timer in vs-bot mode. Previously explored terrain stays dimly visible.</p><h3>Controls</h3><p>Tap a highlighted tile to move. Use the action buttons for Pick, Lantern, Decoy or Wait. Your opponent's hidden action and path are never shown.</p></div>
     </section>
     <section id="game" class="screen hidden">
-      <div class="game-head"><div><div class="eyebrow" id="roundLabel">ROUND 1</div><h2 id="roleTitle">The Thief</h2></div><div class="timer"><strong id="timer">8.0</strong><small>SECONDS</small></div></div>
+      <div class="game-head"><div><div class="eyebrow" id="roundLabel">ROUND 1</div><h2 id="roleTitle">The Thief</h2></div></div>
       <div id="banner" class="banner">Stay hidden.</div>
       <div class="board-wrap"><canvas id="board" width="750" height="750" aria-label="15 by 15 game board"></canvas></div>
       <div class="hud"><span id="turn">TURN 1 / 30</span><span id="resources"></span></div>
@@ -82,13 +81,9 @@ function beginMatch(): void {
   lastRound = view.roundNumber;
   lastTurn = view.turn;
   remember(view);
-  startTurnClock();
+  revealUntil = 0;
   show('game');
   render();
-}
-function startTurnClock(): void {
-  remainingMs = DEFAULT_CONFIG.turnSeconds * 1000;
-  revealUntil = 0;
 }
 function choose(action: Action): void {
   if (!view || view.phase !== 'active' || Date.now() < revealUntil) return;
@@ -115,7 +110,6 @@ function submit(): void {
       return;
     }
     revealUntil = Date.now() + DEFAULT_CONFIG.revealMs;
-    remainingMs = DEFAULT_CONFIG.turnSeconds * 1000;
     render();
     window.setTimeout(() => {
       if (screen === 'game' && view?.phase === 'active') render();
@@ -149,7 +143,7 @@ function nextRound(): void {
   clearRoundUi();
   view = session.nextRound();
   remember(view);
-  startTurnClock();
+  revealUntil = 0;
   show('game');
   render();
 }
@@ -222,19 +216,6 @@ $('helpBack').addEventListener('click', () => show(helpReturnScreen));
 $('lock').addEventListener('click', submit);
 $('next').addEventListener('click', nextRound);
 $('restart').addEventListener('click', () => { seed = `lantern-${Date.now()}`; show('home'); });
-window.setInterval(() => {
-  if (screen !== 'game' || !view || view.phase !== 'active') return;
-  if (Date.now() < revealUntil) {
-    $('timer').textContent = '…';
-    return;
-  }
-  remainingMs -= 100;
-  $('timer').textContent = (Math.max(0, remainingMs) / 1000).toFixed(1);
-  if (remainingMs <= 0) {
-    chosen = {type:'wait'};
-    submit();
-  }
-}, 100);
 
 function frame(ms: number): void {
   if (screen === 'game' && view) draw(ctx, { view, selected, timeMs: ms, reduceMotion, rememberedTiles: [...remembered.values()] });

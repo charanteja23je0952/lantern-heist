@@ -1,3 +1,5 @@
+> **SUPERSEDED — pre-rework bot sweep.** This report was generated before the belief-state bot rework and reflects an earlier baseline (70.6% Guard / 29.4% Thief, 10 flagged). Use [`latest.md`](latest.md) as the current authoritative balance report (53.3% Guard / 46.7% Thief, 9 flagged).
+
 # Lantern Heist Balance Report
 
 - **Verdict:** **FAIL**
