@@ -1,0 +1,276 @@
+{
+  "tool": "sim",
+  "timestamp": "2026-12-19T07:35:05.096Z",
+  "configVersion": "3.1.0",
+  "overrides": {},
+  "seedPrefix": "sim-match",
+  "botTuning": {
+    "steadyPick": true
+  },
+  "roundsPerPairing": 1000,
+  "matchesPerPairing": 500,
+  "matrix": {
+    "guard=camper thief=rusher": {
+      "pairing": "guard=camper thief=rusher",
+      "rounds": 1000,
+      "thiefWinPct": 41,
+      "guardWinPct": 59,
+      "avgTurns": 12,
+      "timeoutPct": 0,
+      "avgFirstAlarmTurn": 9.3,
+      "catchWithin3Pct": 94.4,
+      "avgThiefLanterns": 0,
+      "avgGuardLanterns": 0.4,
+      "avgThiefDecoys": 0,
+      "guardLearnedBeforePingPct": 0.8
+    },
+    "guard=camper thief=decoyBluffer": {
+      "pairing": "guard=camper thief=decoyBluffer",
+      "rounds": 1000,
+      "thiefWinPct": 55.2,
+      "guardWinPct": 44.8,
+      "avgTurns": 16.7,
+      "timeoutPct": 1.4,
+      "avgFirstAlarmTurn": 9.6,
+      "catchWithin3Pct": 4.8,
+      "avgThiefLanterns": 0,
+      "avgGuardLanterns": 0.6,
+      "avgThiefDecoys": 1.7,
+      "guardLearnedBeforePingPct": 0.9
+    },
+    "guard=camper thief=scout": {
+      "pairing": "guard=camper thief=scout",
+      "rounds": 1000,
+      "thiefWinPct": 43,
+      "guardWinPct": 57,
+      "avgTurns": 13,
+      "timeoutPct": 0,
+      "avgFirstAlarmTurn": 10.2,
+      "catchWithin3Pct": 95.3,
+      "avgThiefLanterns": 1,
+      "avgGuardLanterns": 0.4,
+      "avgThiefDecoys": 0,
+      "guardLearnedBeforePingPct": 100
+    },
+    "guard=responder thief=rusher": {
+      "pairing": "guard=responder thief=rusher",
+      "rounds": 1000,
+      "thiefWinPct": 38.7,
+      "guardWinPct": 61.3,
+      "avgTurns": 11.9,
+      "timeoutPct": 0,
+      "avgFirstAlarmTurn": 9.3,
+      "catchWithin3Pct": 92.8,
+      "avgThiefLanterns": 0,
+      "avgGuardLanterns": 3.1,
+      "avgThiefDecoys": 0,
+      "guardLearnedBeforePingPct": 6.6
+    },
+    "guard=responder thief=decoyBluffer": {
+      "pairing": "guard=responder thief=decoyBluffer",
+      "rounds": 1000,
+      "thiefWinPct": 53.9,
+      "guardWinPct": 46.1,
+      "avgTurns": 16.5,
+      "timeoutPct": 1.3,
+      "avgFirstAlarmTurn": 9.5,
+      "catchWithin3Pct": 5.4,
+      "avgThiefLanterns": 0,
+      "avgGuardLanterns": 3.5,
+      "avgThiefDecoys": 1.6,
+      "guardLearnedBeforePingPct": 7.9
+    },
+    "guard=responder thief=scout": {
+      "pairing": "guard=responder thief=scout",
+      "rounds": 1000,
+      "thiefWinPct": 40.4,
+      "guardWinPct": 59.6,
+      "avgTurns": 12.9,
+      "timeoutPct": 0,
+      "avgFirstAlarmTurn": 10.2,
+      "catchWithin3Pct": 93.6,
+      "avgThiefLanterns": 1,
+      "avgGuardLanterns": 3.4,
+      "avgThiefDecoys": 0,
+      "guardLearnedBeforePingPct": 100
+    }
+  },
+  "matrixAverage": {
+    "pairing": "matrix-avg",
+    "rounds": 6000,
+    "thiefWinPct": 45.4,
+    "guardWinPct": 54.6,
+    "avgTurns": 13.8,
+    "timeoutPct": 0.5,
+    "avgFirstAlarmTurn": 9.7,
+    "catchWithin3Pct": 69.9,
+    "avgThiefLanterns": 0.3,
+    "avgGuardLanterns": 1.9,
+    "avgThiefDecoys": 0.5,
+    "guardLearnedBeforePingPct": 36
+  },
+  "worstPairing": "guard=responder thief=rusher",
+  "byLayout": [
+    {
+      "layoutId": "close",
+      "rounds": 840,
+      "thiefWinPct": 43.7,
+      "guardWinPct": 56.3,
+      "avgTurns": 13.3
+    },
+    {
+      "layoutId": "pinwheel",
+      "rounds": 1440,
+      "thiefWinPct": 42,
+      "guardWinPct": 58,
+      "avgTurns": 14.2
+    },
+    {
+      "layoutId": "spread",
+      "rounds": 1440,
+      "thiefWinPct": 47.6,
+      "guardWinPct": 52.4,
+      "avgTurns": 13.8
+    },
+    {
+      "layoutId": "triangle",
+      "rounds": 1308,
+      "thiefWinPct": 45,
+      "guardWinPct": 55,
+      "avgTurns": 13.9
+    },
+    {
+      "layoutId": "wings",
+      "rounds": 972,
+      "thiefWinPct": 49.1,
+      "guardWinPct": 50.9,
+      "avgTurns": 13.9
+    }
+  ],
+  "verdict": "PASS",
+  "matches": {
+    "guard=camper thief=rusher": {
+      "pairing": "guard=camper thief=rusher",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 222,
+        "faster_result": 257,
+        "pick_progress": 8,
+        "sudden_death": 13,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 2.6,
+      "avgRounds": 2,
+      "thiefBotWinPct": 48
+    },
+    "guard=camper thief=decoyBluffer": {
+      "pairing": "guard=camper thief=decoyBluffer",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 252,
+        "faster_result": 234,
+        "pick_progress": 9,
+        "sudden_death": 5,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 1,
+      "avgRounds": 2,
+      "thiefBotWinPct": 61.8
+    },
+    "guard=camper thief=scout": {
+      "pairing": "guard=camper thief=scout",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 227,
+        "faster_result": 248,
+        "pick_progress": 12,
+        "sudden_death": 13,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 2.6,
+      "avgRounds": 2,
+      "thiefBotWinPct": 51.6
+    },
+    "guard=responder thief=rusher": {
+      "pairing": "guard=responder thief=rusher",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 244,
+        "faster_result": 218,
+        "pick_progress": 11,
+        "sudden_death": 27,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 5.4,
+      "avgRounds": 2.1,
+      "thiefBotWinPct": 47.2
+    },
+    "guard=responder thief=decoyBluffer": {
+      "pairing": "guard=responder thief=decoyBluffer",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 246,
+        "faster_result": 235,
+        "pick_progress": 12,
+        "sudden_death": 7,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 1.4,
+      "avgRounds": 2,
+      "thiefBotWinPct": 54
+    },
+    "guard=responder thief=scout": {
+      "pairing": "guard=responder thief=scout",
+      "matches": 500,
+      "decidedBy": {
+        "round_wins": 240,
+        "faster_result": 223,
+        "pick_progress": 17,
+        "sudden_death": 20,
+        "forfeit": 0
+      },
+      "suddenDeathPct": 4,
+      "avgRounds": 2,
+      "thiefBotWinPct": 53.8
+    }
+  },
+  "matchByLayout": [
+    {
+      "layoutId": "close",
+      "rounds": 871,
+      "thiefWinPct": 40.5,
+      "guardWinPct": 59.5,
+      "avgTurns": 13.2
+    },
+    {
+      "layoutId": "pinwheel",
+      "rounds": 1441,
+      "thiefWinPct": 35.3,
+      "guardWinPct": 64.7,
+      "avgTurns": 13.9
+    },
+    {
+      "layoutId": "spread",
+      "rounds": 1408,
+      "thiefWinPct": 39.5,
+      "guardWinPct": 60.5,
+      "avgTurns": 13.6
+    },
+    {
+      "layoutId": "triangle",
+      "rounds": 1280,
+      "thiefWinPct": 39.8,
+      "guardWinPct": 60.2,
+      "avgTurns": 13.8
+    },
+    {
+      "layoutId": "wings",
+      "rounds": 1085,
+      "thiefWinPct": 38.5,
+      "guardWinPct": 61.5,
+      "avgTurns": 13.4
+    }
+  ],
+  "overallSuddenDeathPct": 2.8,
+  "rounds": 6000
+}

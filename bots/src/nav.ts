@@ -80,18 +80,33 @@ export function nearestPath(
   return best;
 }
 
-/** Legal-ish random action for the ~10% unpredictability rule. Never a decoy. */
+/**
+ * Legal-ish random action used when a bot blunders. Never a decoy.
+ *
+ * Up to four distinct moves are collected (the search does not stop at the
+ * first legal one) and each is drawn more often than `wait`. A lantern is
+ * never chosen while an alarm is ringing — glowing then gives away a player
+ * who should be moving.
+ */
 export function randomAction(view: View, memory: FogMemory, rng: Rng, allowLantern: boolean): Action {
-  const options: Action[] = [{ type: 'wait' }];
-  if (allowLantern && view.self.lanternsLeft > 0) options.push({ type: 'lantern' });
-
   const speed = view.role === 'thief' ? DEFAULT_CONFIG.thiefSpeed : DEFAULT_CONFIG.guardSpeed;
-  for (const target of rng.shuffle(view.reachable).slice(0, 4)) {
+  const moves: Action[] = [];
+  for (const target of rng.shuffle(view.reachable)) {
+    if (moves.length >= 4) break;
     const step = stepAlong(memory, view.self.pos, target, speed);
     if (step !== null && step.length > 0) {
-      options.push({ type: 'move', path: step });
-      break;
+      moves.push({ type: 'move', path: step });
     }
+  }
+
+  const alarmRinging = view.alarms.some((alarm) => alarm.status === 'ringing');
+  const options: Action[] = [];
+  for (const move of moves) {
+    options.push(move, move, move);
+  }
+  options.push({ type: 'wait' });
+  if (allowLantern && !alarmRinging && view.self.lanternsLeft > 0) {
+    options.push({ type: 'lantern' });
   }
   return rng.pick(options);
 }

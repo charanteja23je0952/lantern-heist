@@ -61,9 +61,16 @@ The initial UI should use:
 - `maxTurns`
 - `turnSeconds`
 - `revealMs`
+- `catchRadius`
 - `visionBase`
 - `lanternThief`
 - `lanternGuard`
+- `thiefLanterns`
+- `guardLanterns`
+- `decoys`
+- `emptyRadius`
+- `footstepRadius`
+- `earlyPingTurn`
 - `thiefSpeed`
 - `guardSpeed`
 - `pickTurns`
@@ -80,7 +87,7 @@ The engine exposes:
 - `createMatch(options)`
 
 `createLocalSession(options)` is exported from **`@lantern-heist/bots`**, not the
-engine: it needs both packages and the engine cannot import bots. Its five method
+engine: it needs both packages and the engine cannot import bots. Its six method
 names are frozen: `getView`, `submitAction`, `getReplay`, `getMatchState`,
 `nextRound`, `restart`.
 

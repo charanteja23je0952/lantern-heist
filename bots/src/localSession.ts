@@ -62,7 +62,8 @@ export const createLocalSession: CreateLocalSession = (options: LocalSessionOpti
       excludeLayoutId,
     });
     humanRole = roles.thiefId === humanPlayerId ? 'thief' : 'guard';
-    bot = createBot(options.botId, `${roundSeedStr}/bot-${options.botId}`);
+    // steadyPick: a human opponent does not randomly abandon a pick chain.
+    bot = createBot(options.botId, `${roundSeedStr}/bot-${options.botId}`, { steadyPick: true });
     roundRecorded = false;
   }
 
