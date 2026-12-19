@@ -21,8 +21,26 @@ Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `
 A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
 
 ## Sessions
-- **Vs-bot (shipped):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
-- **Online WebSocket (design only — not shipped):** send `{type:'lock', turn, action}` only when the player presses Lock In. The server would answer with `{type:'view', view}`. No WebSocket server or online room client was implemented for this submission.
+- **Vs-bot (shipped on `main`):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
+- **Online WebSocket (in progress on branch `a/online-rooms`):** Source of truth is `ClientMessage`, `ServerMessage`, and `RoomPhase` in `engine/src/types.ts`.
+
+### Online WebSocket protocol (`a/online-rooms`)
+
+Client → Server (`ClientMessage`):
+- `{ type: 'join', room, sessionToken? }` — joins `room` (normalized uppercase room code). Creates the room if absent; rejects a 3rd distinct player with `error`. Rejoins the existing seat when `sessionToken` matches.
+- `{ type: 'lock', turn, action }` — sent only when the player presses Lock In. Stale or duplicate `turn` messages are ignored.
+- `{ type: 'next_round' }` — requests advancing to the next round once `phase === 'finished'` and the match is not finished.
+- `{ type: 'leave' }` — cleanly leaves the room.
+
+Server → Client (`ServerMessage`):
+- `{ type: 'joined', room, playerId, sessionToken }` — confirms seat assignment and issues the private reconnect token.
+- `{ type: 'room_status', room, status, turnDeadlineMs?, graceRemainingMs? }` — `status` is `'waiting_for_opponent' | 'ready' | 'paused' | 'closed'`. Never exposes whether the opponent has locked in.
+- `{ type: 'view', view }` — sanitised player-specific `View` from `viewFor(state, role)` only.
+- `{ type: 'match', match }` — updated `MatchState` when a round/match changes.
+- `{ type: 'replay', replay }` — sent only after `phase === 'finished'`.
+- `{ type: 'error', message }` — validation, capacity, or state error.
+
+Security rule remains unchanged: `GameState`, `AlarmState`, `TurnRecord`, and `ReplayPayload` never cross the wire before the round ends.
 
 ## Open questions for the contract session
 1. Do you need anything else in `events` for animation? (Add it now, not later.)
