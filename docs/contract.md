@@ -42,6 +42,8 @@ Server → Client (`ServerMessage`):
 
 Security rule remains unchanged: `GameState`, `AlarmState`, `TurnRecord`, and `ReplayPayload` never cross the wire before the round ends.
 
+Disconnect & AFK (T5, T7, T8): if a socket drops during an active round the turn clock pauses and the room reports `paused` with `graceRemainingMs`. Reconnecting with the same `sessionToken` cancels the grace and resumes the clock with its remaining time. Grace is capped at `graceSeconds` per disconnect and `graceTotalSeconds` per round; expiry (or `afkLimit` consecutive turn timeouts) ends the round as a `forfeit` — the match closes immediately per R7 and both clients receive `match` + `replay`. Locks sent while `paused` still count toward the current turn.
+
 ## Open questions for the contract session
 1. Do you need anything else in `events` for animation? (Add it now, not later.)
 2. Is `lockedIn` on `self` enough for the Lock In button state?

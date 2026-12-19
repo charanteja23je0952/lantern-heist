@@ -19,6 +19,11 @@ export interface SeatState {
   ws: WebSocket | null;
   connected: boolean;
   afkStreak: number;
+  /** Total grace milliseconds consumed this round (T5 cap: graceTotalSeconds). */
+  graceUsedMs: number;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+  graceStartedMs: number | null;
+  graceEndsAtMs: number | null;
 }
 
 export interface RoomState {
@@ -31,6 +36,8 @@ export interface RoomState {
   round: GameState | null;
   pendingActions: Partial<Record<PlayerId, Action>>;
   turnDeadlineMs: number | null;
+  /** Remaining turn time while the room is paused for a disconnect grace period. */
+  pausedTurnRemainingMs: number | null;
   turnTimer: ReturnType<typeof setTimeout> | null;
   revealTimer: ReturnType<typeof setTimeout> | null;
   nextRoundVotes: Set<PlayerId>;
@@ -140,6 +147,19 @@ export function clearRoomTimers(room: RoomState): void {
   room.turnDeadlineMs = null;
 }
 
+export function clearGraceTimers(room: RoomState): void {
+  for (const id of ['p1', 'p2'] as const) {
+    const seat = room.seats[id];
+    if (!seat) continue;
+    if (seat.graceTimer !== null) {
+      clearTimeout(seat.graceTimer);
+      seat.graceTimer = null;
+    }
+    seat.graceStartedMs = null;
+    seat.graceEndsAtMs = null;
+  }
+}
+
 export class RoomManager {
   private readonly rooms = new Map<string, RoomState>();
   private readonly socketToSeat = new Map<WebSocket, { readonly room: string; readonly playerId: PlayerId }>();
@@ -190,6 +210,7 @@ export class RoomManager {
         round: null,
         pendingActions: {},
         turnDeadlineMs: null,
+        pausedTurnRemainingMs: null,
         turnTimer: null,
         revealTimer: null,
         nextRoundVotes: new Set(),
@@ -236,6 +257,10 @@ export class RoomManager {
       ws,
       connected: true,
       afkStreak: 0,
+      graceUsedMs: 0,
+      graceTimer: null,
+      graceStartedMs: null,
+      graceEndsAtMs: null,
     };
     room.seats[openSlot] = seat;
     this.socketToSeat.set(ws, { room: code, playerId: openSlot });
@@ -262,6 +287,7 @@ export class RoomManager {
   closeAll(): void {
     for (const room of this.rooms.values()) {
       clearRoomTimers(room);
+      clearGraceTimers(room);
       for (const id of ['p1', 'p2'] as const) {
         const ws = room.seats[id]?.ws;
         if (ws) {
@@ -284,6 +310,7 @@ export class RoomManager {
       const stale = nowMs - room.lastActivityMs >= maxIdleMs;
       if ((room.status === 'closed' && stale) || (bothDisconnected && stale)) {
         clearRoomTimers(room);
+        clearGraceTimers(room);
         this.rooms.delete(code);
         removed++;
       }

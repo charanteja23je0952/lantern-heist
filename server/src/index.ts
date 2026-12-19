@@ -5,12 +5,14 @@ import { DEFAULT_CONFIG, type GameConfig } from '@lantern-heist/engine';
 import {
   buildReplay,
   broadcastRoomStatus,
+  onSeatDisconnected,
+  onSeatReconnected,
   requestNextRound,
   sendViewToPlayer,
   startMatchInRoom,
   submitLock,
 } from './engineLoop.js';
-import { RoomManager, clearRoomTimers, parseClientMessage, sendMessage } from './rooms.js';
+import { RoomManager, parseClientMessage, sendMessage } from './rooms.js';
 
 export interface LanternServerOptions {
   readonly port?: number;
@@ -115,12 +117,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
               if (replay) sendMessage(ws, { type: 'replay', replay });
             }
           }
-          sendMessage(
-            ws,
-            room.turnDeadlineMs !== null
-              ? { type: 'room_status', room: room.room, status: room.status, turnDeadlineMs: room.turnDeadlineMs }
-              : { type: 'room_status', room: room.room, status: room.status },
-          );
+          onSeatReconnected(room, seat);
           return;
         }
 
@@ -150,16 +147,19 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
       }
 
       if (msg.type === 'leave') {
-        rooms.detach(ws);
-        clearRoomTimers(room);
-        room.status = 'closed';
-        broadcastRoomStatus(room);
+        const detached = rooms.detach(ws);
+        if (detached) {
+          onSeatDisconnected(detached.room, detached.seat);
+        }
         ws.close(1000, 'Left room');
       }
     });
 
     ws.on('close', () => {
-      rooms.detach(ws);
+      const detached = rooms.detach(ws);
+      if (detached) {
+        onSeatDisconnected(detached.room, detached.seat);
+      }
     });
   });
 

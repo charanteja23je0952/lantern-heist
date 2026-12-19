@@ -94,11 +94,21 @@ function getHealth(port: number): Promise<{ status: number; body: string }> {
   });
 }
 
-async function startTestServer(overrides?: { turnSeconds?: number; revealMs?: number; maxTurns?: number }): Promise<LanternServerHandle> {
+async function startTestServer(overrides?: {
+  turnSeconds?: number;
+  revealMs?: number;
+  maxTurns?: number;
+  graceSeconds?: number;
+  graceTotalSeconds?: number;
+  afkLimit?: number;
+}): Promise<LanternServerHandle> {
   const config = makeConfig({
     turnSeconds: overrides?.turnSeconds ?? 2,
     revealMs: overrides?.revealMs ?? 20,
     maxTurns: overrides?.maxTurns ?? 30,
+    ...(overrides?.graceSeconds !== undefined ? { graceSeconds: overrides.graceSeconds } : {}),
+    ...(overrides?.graceTotalSeconds !== undefined ? { graceTotalSeconds: overrides.graceTotalSeconds } : {}),
+    ...(overrides?.afkLimit !== undefined ? { afkLimit: overrides.afkLimit } : {}),
   });
   return createLanternServer({
     port: 0,
@@ -257,6 +267,86 @@ test('finishing a round emits match and replay, and next_round swaps roles', asy
     c2.send({ type: 'next_round' });
     const v1R2 = await c1.waitFor('view', (m) => m.view.roundNumber === 2);
     assert.notEqual(v1R2.view.role, v1R1.view.role);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('disconnect pauses the turn clock and reconnect resumes it', async () => {
+  const srv = await startTestServer({ turnSeconds: 30, revealMs: 10, graceSeconds: 30 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  let c2b: TestClient | null = null;
+  try {
+    c1.send({ type: 'join', room: 'GRACE1' });
+    const j1 = await c1.waitFor('joined');
+    c2.send({ type: 'join', room: 'GRACE1' });
+    const j2 = await c2.waitFor('joined');
+    await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
+
+    await c2.close();
+    const paused = await c1.waitFor(
+      'room_status',
+      (m) => m.status === 'paused' && typeof m.graceRemainingMs === 'number',
+    );
+    assert.equal(paused.status, 'paused');
+    assert.ok((paused.graceRemainingMs ?? 0) > 0);
+
+    c2b = await connectClient(srv.port);
+    c2b.send({ type: 'join', room: 'GRACE1', sessionToken: j2.sessionToken });
+    const j2b = await c2b.waitFor('joined');
+    assert.equal(j2b.playerId, 'p2');
+    await c2b.waitFor('view');
+
+    // c2b is a fresh client: its room_status messages all post-date the reconnect.
+    const resumed = await c2b.waitFor('room_status', (m) => m.status === 'ready' && m.turnDeadlineMs !== undefined);
+    assert.equal(resumed.status, 'ready');
+    void j1;
+  } finally {
+    await Promise.all([c1.close(), c2.close(), ...(c2b ? [c2b.close()] : [])]);
+    await srv.close();
+  }
+});
+
+test('grace expiry forfeits the disconnected player and closes the room', async () => {
+  const srv = await startTestServer({ turnSeconds: 30, revealMs: 10, graceSeconds: 0.15 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    c1.send({ type: 'join', room: 'FORF1' });
+    c2.send({ type: 'join', room: 'FORF1' });
+    await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
+
+    await c2.close();
+    await c1.waitFor('room_status', (m) => m.status === 'paused');
+
+    const replay = await c1.waitFor('replay', undefined, 3000);
+    assert.equal(replay.replay.result.outcome, 'forfeit');
+    const match = await c1.waitFor('match', (m) => m.match.status === 'finished');
+    assert.equal(match.match.decidedBy, 'forfeit');
+    assert.equal(match.match.winnerId, 'p1');
+    const closed = await c1.waitFor('room_status', (m) => m.status === 'closed');
+    assert.equal(closed.status, 'closed');
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('afkLimit consecutive timeouts forfeits the AFK player', async () => {
+  const srv = await startTestServer({ turnSeconds: 0.1, revealMs: 5, afkLimit: 1 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    c1.send({ type: 'join', room: 'AFK01' });
+    c2.send({ type: 'join', room: 'AFK01' });
+    await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
+
+    const replay = await c1.waitFor('replay', undefined, 3000);
+    assert.equal(replay.replay.result.outcome, 'forfeit');
+    const match = await c1.waitFor('match', (m) => m.match.status === 'finished');
+    assert.equal(match.match.decidedBy, 'forfeit');
   } finally {
     await Promise.all([c1.close(), c2.close()]);
     await srv.close();

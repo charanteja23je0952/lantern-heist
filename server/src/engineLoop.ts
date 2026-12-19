@@ -1,4 +1,5 @@
 import {
+  createForfeitResult,
   createMatch,
   createRound,
   nextRoundSeed,
@@ -13,7 +14,7 @@ import {
   type Role,
   type ServerMessage,
 } from '@lantern-heist/engine';
-import { clearRoomTimers, sendMessage, type RoomState } from './rooms.js';
+import { clearGraceTimers, clearRoomTimers, sendMessage, type RoomState, type SeatState } from './rooms.js';
 
 function roleOf(round: GameState, playerId: PlayerId): Role {
   return round.players.thief.id === playerId ? 'thief' : 'guard';
@@ -40,12 +41,32 @@ export function broadcast(room: RoomState, message: ServerMessage): void {
   sendMessage(room.seats.p2?.ws, message);
 }
 
+function earliestGraceRemainingMs(room: RoomState): number | null {
+  const now = Date.now();
+  let earliest: number | null = null;
+  for (const id of ['p1', 'p2'] as const) {
+    const seat = room.seats[id];
+    if (seat?.graceEndsAtMs != null) {
+      const remaining = Math.max(0, seat.graceEndsAtMs - now);
+      earliest = earliest === null ? remaining : Math.min(earliest, remaining);
+    }
+  }
+  return earliest;
+}
+
+export function roomStatusMessage(room: RoomState): ServerMessage {
+  const graceRemainingMs = room.status === 'paused' ? earliestGraceRemainingMs(room) : null;
+  return {
+    type: 'room_status',
+    room: room.room,
+    status: room.status,
+    ...(room.turnDeadlineMs !== null ? { turnDeadlineMs: room.turnDeadlineMs } : {}),
+    ...(graceRemainingMs !== null ? { graceRemainingMs } : {}),
+  };
+}
+
 export function broadcastRoomStatus(room: RoomState): void {
-  const message: ServerMessage =
-    room.turnDeadlineMs !== null
-      ? { type: 'room_status', room: room.room, status: room.status, turnDeadlineMs: room.turnDeadlineMs }
-      : { type: 'room_status', room: room.room, status: room.status };
-  broadcast(room, message);
+  broadcast(room, roomStatusMessage(room));
 }
 
 export function sendViewToPlayer(room: RoomState, playerId: PlayerId): void {
@@ -65,7 +86,9 @@ export function startTurnTimer(room: RoomState): void {
   clearRoomTimers(room);
   if (!room.round || room.round.phase !== 'active' || room.status !== 'ready') return;
 
-  const durationMs = Math.max(50, Math.round(room.config.turnSeconds * 1000));
+  const durationMs =
+    room.pausedTurnRemainingMs ?? Math.max(50, Math.round(room.config.turnSeconds * 1000));
+  room.pausedTurnRemainingMs = null;
   room.turnDeadlineMs = Date.now() + durationMs;
   broadcastRoomStatus(room);
 
@@ -93,10 +116,11 @@ export function startMatchInRoom(room: RoomState): void {
   room.nextRoundVotes.clear();
   room.status = 'ready';
   room.lastActivityMs = Date.now();
+  resetSeatProgress(room);
 
   broadcast(room, { type: 'match', match });
   sendViewsToAll(room);
-  startTurnTimer(room);
+  pauseForDisconnectedSeats(room);
 }
 
 export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
@@ -135,6 +159,17 @@ export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
     return;
   }
 
+  // AFK forfeit (T8): afkLimit consecutive timeouts ends the match for that player.
+  if (next.phase === 'active') {
+    const afkSeat = (['p1', 'p2'] as const).find(
+      (id) => (room.seats[id]?.afkStreak ?? 0) >= room.config.afkLimit,
+    );
+    if (afkSeat) {
+      forfeitPlayer(room, afkSeat);
+      return;
+    }
+  }
+
   // Reveal pause before starting the next turn clock.
   broadcastRoomStatus(room);
   const revealMs = Math.max(0, Math.round(room.config.revealMs));
@@ -146,7 +181,9 @@ export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
 
 export function submitLock(room: RoomState, playerId: PlayerId, turn: number, action: Action): boolean {
   const round = room.round;
-  if (!round || room.status !== 'ready' || round.phase !== 'active') return false;
+  if (!round || round.phase !== 'active') return false;
+  // 'paused' means a disconnect grace period froze the turn clock; locks still count.
+  if (room.status !== 'ready' && room.status !== 'paused') return false;
   if (room.revealTimer !== null) return false;
   if (turn !== round.turn) return false;
   if (room.pendingActions[playerId] !== undefined) return false;
@@ -189,9 +226,152 @@ export function requestNextRound(room: RoomState, playerId: PlayerId): boolean {
   room.pendingActions = {};
   room.nextRoundVotes.clear();
   room.status = 'ready';
+  resetSeatProgress(room);
 
   broadcast(room, { type: 'match', match });
   sendViewsToAll(room);
-  startTurnTimer(room);
+  pauseForDisconnectedSeats(room);
   return true;
+}
+
+/** Starts grace for any seat that is already disconnected; otherwise starts the turn clock. */
+function pauseForDisconnectedSeats(room: RoomState): void {
+  for (const id of ['p1', 'p2'] as const) {
+    const seat = room.seats[id];
+    if (seat && !seat.connected) {
+      onSeatDisconnected(room, seat);
+    }
+  }
+  if (room.status === 'ready') {
+    startTurnTimer(room);
+  }
+}
+
+function resetSeatProgress(room: RoomState): void {
+  for (const id of ['p1', 'p2'] as const) {
+    const seat = room.seats[id];
+    if (!seat) continue;
+    seat.afkStreak = 0;
+    seat.graceUsedMs = 0;
+  }
+}
+
+function pauseTurnClock(room: RoomState): void {
+  if (room.turnTimer !== null) {
+    room.pausedTurnRemainingMs = room.turnDeadlineMs !== null
+      ? Math.max(0, room.turnDeadlineMs - Date.now())
+      : null;
+    clearTimeout(room.turnTimer);
+    room.turnTimer = null;
+  }
+  room.turnDeadlineMs = null;
+}
+
+function anySeatInGrace(room: RoomState): boolean {
+  return room.seats.p1?.graceTimer != null || room.seats.p2?.graceTimer != null;
+}
+
+/** Ends the round as a forfeit for `playerId` (R7) and closes the room. */
+export function forfeitPlayer(room: RoomState, playerId: PlayerId): void {
+  const round = room.round;
+  if (!round || round.phase !== 'active') return;
+
+  const result = createForfeitResult(round, playerId);
+  const finished = { ...round, phase: 'finished' as const, result };
+  room.round = finished;
+  room.pendingActions = {};
+  if (room.match) {
+    room.match = recordRoundResult(room.match, result);
+  }
+  room.status = 'closed';
+  room.lastActivityMs = Date.now();
+  clearRoomTimers(room);
+  clearGraceTimers(room);
+
+  sendViewsToAll(room);
+  if (room.match) {
+    broadcast(room, { type: 'match', match: room.match });
+  }
+  const replay = buildReplay(finished);
+  if (replay) {
+    broadcast(room, { type: 'replay', replay });
+  }
+  broadcastRoomStatus(room);
+}
+
+function expireGrace(room: RoomState, seat: SeatState): void {
+  if (room.round?.phase === 'active') {
+    forfeitPlayer(room, seat.playerId);
+    return;
+  }
+  // Round already over: just release the pause if nobody else is in grace.
+  if (!anySeatInGrace(room) && room.status === 'paused') {
+    room.status = 'ready';
+    startTurnTimer(room);
+  }
+  broadcastRoomStatus(room);
+}
+
+/**
+ * Called when a seat's socket closes. During an active round the turn clock
+ * pauses and a grace timer starts (T5): graceSeconds per disconnect, capped by
+ * graceTotalSeconds per round. Expiry forfeits the disconnected player (R7).
+ */
+export function onSeatDisconnected(room: RoomState, seat: SeatState): void {
+  const round = room.round;
+  if (!round || round.phase !== 'active') return;
+  if (room.status !== 'ready' && room.status !== 'paused') return;
+  if (seat.graceTimer !== null) return;
+
+  pauseTurnClock(room);
+  room.status = 'paused';
+
+  const perDisconnectMs = Math.max(0, Math.round(room.config.graceSeconds * 1000));
+  const totalRemainingMs = Math.max(0, Math.round(room.config.graceTotalSeconds * 1000) - seat.graceUsedMs);
+  const graceMs = Math.min(perDisconnectMs, totalRemainingMs);
+  if (graceMs <= 0) {
+    forfeitPlayer(room, seat.playerId);
+    return;
+  }
+
+  const now = Date.now();
+  seat.graceStartedMs = now;
+  seat.graceEndsAtMs = now + graceMs;
+  seat.graceTimer = setTimeout(() => {
+    seat.graceTimer = null;
+    const usedMs = seat.graceEndsAtMs !== null && seat.graceStartedMs !== null
+      ? seat.graceEndsAtMs - seat.graceStartedMs
+      : 0;
+    seat.graceUsedMs += usedMs;
+    seat.graceStartedMs = null;
+    seat.graceEndsAtMs = null;
+    expireGrace(room, seat);
+  }, graceMs);
+  seat.graceTimer.unref?.();
+
+  broadcastRoomStatus(room);
+}
+
+/**
+ * Called when a seat rejoins with its sessionToken. Cancels the grace timer,
+ * banks the consumed grace, and resumes the turn clock once nobody is in grace.
+ */
+export function onSeatReconnected(room: RoomState, seat: SeatState): void {
+  if (seat.graceTimer !== null) {
+    clearTimeout(seat.graceTimer);
+    seat.graceTimer = null;
+    if (seat.graceStartedMs !== null && seat.graceEndsAtMs !== null) {
+      const grantedMs = seat.graceEndsAtMs - seat.graceStartedMs;
+      const elapsedMs = Math.max(0, Date.now() - seat.graceStartedMs);
+      seat.graceUsedMs += Math.min(grantedMs, elapsedMs);
+    }
+    seat.graceStartedMs = null;
+    seat.graceEndsAtMs = null;
+  }
+
+  if (room.status === 'paused' && !anySeatInGrace(room)) {
+    room.status = 'ready';
+    startTurnTimer(room);
+  }
+  broadcastRoomStatus(room);
 }
