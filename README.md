@@ -57,28 +57,79 @@ npm run build
 
 <!-- Owner: B -->
 
-### Play locally against a bot
+### Run the client
 
-1. Install dependencies with `npm install` (Node.js 20 or newer).
-2. Start the browser client with `npm run dev:client` and open the local URL printed by Vite.
-3. Choose Thief or Guard, select a bot strategy, and start a match. The local browser mode uses `createLocalSession()` from `@lantern-heist/bots`; no server or network connection is required.
-4. Tap a highlighted destination to plan a move, or choose Pick, Lantern, Decoy, or Wait. Press **Lock In** to commit. Actions resolve simultaneously against the bot.
+From the repository root (Node.js 20 or newer):
 
-### Controls and objectives
+```bash
+npm install
+npm run dev:client   # builds the engine, then starts the Vite dev server; open the URL it prints
+```
 
-- **Thief:** reach a chest and pick its lock for four consecutive turns. Decoys can create misleading alarms; lanterns briefly expand vision.
-- **Guard:** interpret alarms and catch the Thief by ending a turn on their tile or an adjacent tile.
-- There is no turn timer in local vs-bot mode (take as long as you need before pressing **Lock In**). A 1.5-second reveal pause follows each resolved turn.
-- Previously explored terrain remains dimly visible; current vision is brighter. Chest pins are always shown. Hidden opponent actions and paths are never displayed.
-- After a round, the client displays the result and the locally available turn-record replay. Continue to the next match round when available.
+For a production bundle use `npm run build` (output in `client/dist/`) and `npm run preview --workspace=@lantern-heist/client`. Play is local vs-bot only: the client runs `createLocalSession()` from `@lantern-heist/bots` in the browser, so no server or network connection is needed.
+
+### How a match works
+
+1. On the home screen choose **Thief** or **Guard**, pick an opponent (or **Random**) and press **Start match**.
+2. Each turn, choose one move or action, then **Lock in**. Both sides act at once; your opponent's choice is never shown.
+3. A match is two rounds, and you swap roles between rounds. A tied match goes to sudden death. After each round you see the result and a replay with both paths and every alarm marked real or fake.
+
+- **Thief:** stand next to a chest and pick its lock for 4 turns in a row. You can place 2 decoy alarms and use 3 lanterns per round.
+- **Guard:** end a turn on or next to the Thief. You move up to 2 tiles a turn and have 5 lanterns. If 30 turns pass with no chest opened, the Guard wins.
+- A lantern lets you see further, but your exact tile glows on your opponent's screen for that turn.
+- Terrain you have seen stays drawn dimly; what you see right now is bright. Chests are always shown.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| Tap / click a lit tile | Plan a move |
+| `W A S D` or arrow keys | Plan a move step by step (up to your speed) |
+| `Q` | Lantern |
+| `E` | Pick the lock (Thief, next to a chest) |
+| `1` `2` `3` | Decoy alarm at chest A / B / C (Thief) |
+| `Space` | Wait |
+| `Enter` | Lock in |
+| `Esc` or `Backspace` | Clear the current selection |
+| `Esc` (help open) | Close the help overlay |
+
+On touch screens the **Lock in** bar stays pinned to the bottom of the screen.
+
+### Settings
+
+Open **How to play** (the `?` button) to find the settings. They are stored in this browser only (`lh.settings`).
+
+| Setting | Effect |
+| --- | --- |
+| Sound | Soft synthesised effects. Default on. (Also a speaker button in-game.) |
+| 8-second turn timer | If time runs out you Wait; a move you had selected but not locked in does not count. Turn it off to see "No timer". Default on. The timer pauses while the help overlay is open. |
+| Zoom camera | Follows you on a 9 × 9 window; chests outside it show as arrows at the edge. Default off. (Also a button in-game.) |
+| Reduce motion | Turns off snow, fog and pulsing, and shows the replay fully drawn. Defaults to your system `prefers-reduced-motion`. |
+
+### Demo mode
+
+**Watch a demo match** on the home screen starts a match with a random bot and a random role. A bot plays your side, the turn timer is off and rounds advance on their own after the replay. Use **Stop demo** to leave.
+
+### Opponents
+
+Labels in the UI map to the bot ids in `bots/` (see `docs/balance/client_ux_handoff.md`):
+
+| UI label | Bot id | Behaviour |
+| --- | --- | --- |
+| Rookie | `camper` | Holds the centre and waits for an alarm. Ignores the early ping and makes occasional blunders. |
+| Sprinter | `rusher` | Beelines for the nearest chest. |
+| Hunter | `responder` | Reads alarms, rejects provably fake ones and tracks you down. The default. |
+| Trickster | `decoyBluffer` | Bluffs with decoys; not every alarm is real. |
+
+The handoff note lists Rookie, Bluffer and Hunter. The client adds Sprinter and uses "Trickster" as the label for `decoyBluffer`.
 
 ### Accessibility and presentation
 
-The board is rendered on a 15×15 canvas and supports pointer/touch tile selection. Action controls are regular HTML buttons with visible selected/disabled states; status updates use a polite live region. The interface responds to `prefers-reduced-motion` and avoids relying on colour alone for alarm symbols (ringing `!`, empty `0`). The board is designed to remain usable on narrow mobile screens as well as desktop.
+Action controls are real buttons with pressed and disabled states. The board is a canvas with a descriptive `aria-label` (role, position, number of reachable tiles). Status text and the intel log are polite live regions. The settings are `role="switch"` toggles, and the help overlay is a modal dialog that Esc closes. The game is fully playable from the keyboard. Alarms use a bell icon and text chips (Alarm, Real, Decoy, Quiet, Empty) as well as colour. Drawing is capped at about 30 frames per second, and the layout works on narrow phones and on desktop.
 
 ### Scope
 
-The current browser implementation is local vs-bot play. The WebSocket message contract is documented in `docs/contract.md`; online room joining is not presented as a working client feature yet.
+The browser client is local vs-bot play only. `client/src/net/wsSession.ts` exists but is not wired into any screen, and online rooms are not offered. The message format in `docs/contract.md` is design-only.
 
 ## Run & Deploy
 
