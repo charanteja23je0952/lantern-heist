@@ -1,172 +1,179 @@
 # Lantern Heist
 
-Two-player, simultaneous-turn, winter fog-of-war stealth game (Thief vs. Guard) on a 15×15 grid.
+**A two-player stealth game of hidden information and bluffing, played on a snowy winter night. One player is the Thief. The other is the Guard. Both move at the same time, and neither can see the whole board.**
 
-## Repository layout & ownership
+| | |
+| --- | --- |
+| **Play it** | https://lantern-heist.amplify.app/ |
+| **Demo video** | https://youtu.be/_O8KGoBgz0g |
+| **Writeup** | [docs/writeup.md](docs/writeup.md) |
+| **Built for** | WeMakeDevs × AWS Builder Center — Winter Hacks 2026 |
 
-| Folder / file | Owner | Notes |
-| --- | --- | --- |
-| `engine/` | **A** | Shared pure TS (no DOM, no Node-only APIs in `src/`). B reads only. |
-| `bots/` | **A** | Bots read `View` from `viewFor()` only (never `GameState`). |
-| `tools/` | **A** | Bot-vs-bot balance runner (`sim.ts`); outputs CSV/JSON to `docs/balance/`. |
-| `server/` | **A** | Unimplemented stub (online rooms were not shipped; vs-bot only). |
-| `infra/` | **A** | Deployment notes (AWS Amplify config lives in root `amplify.yml`). |
-| `client/` | **B** | Vite + TS browser client. |
-| `fixtures/` | **B** | Hand-written `View` JSON fixtures matching `engine/src/types.ts`. |
-| `client/public/assets/` | **B** | CC0 or licensed art/audio with `CREDITS.md`. |
-| `docs/writeup.md` | **B** draft, **A** review | Project writeup and demo video links. |
-| `docs/balance/` | **A** | Charts and balance results for the video. |
-| `README.md` | Shared | A writes run & deploy; B writes play & UI. |
-| Root `package.json`, `tsconfig.base.json` | **A** first | B edits only to add client deps. |
+No install and no account. Open the link and play a bot straight away, or tap **Play With a Friend**, create a private room and send the invitation code to a friend anywhere.
 
-## Quick start
+---
 
-Requirements: Node.js `>= 20` and npm.
+## The game
 
-```bash
-npm install
-npm run typecheck
-npm test
-npm run build
-```
+Winter nights are long, and a quick two-person game is a good way to spend one. Lantern Heist plays in about five minutes and works on a phone.
 
-`package-lock.json` is committed so GitHub Actions `npm ci` works. Run every script from the repo root.
+- **Thief** — sneak to a chest and pick its lock for 4 turns in a row. You can set off up to 2 decoy alarms to send the Guard the wrong way.
+- **Guard** — end a turn on or next to the Thief. You can also **Leap** 2 tiles in a straight line, then you need a turn to recover.
+- **Lanterns** let you see further, but your exact tile glows on your opponent's screen for that turn.
+- **Alarms** tell the Guard roughly where the Thief is, but the Guard cannot tell a real alarm from a decoy.
+- **Fog of war** — you only see what is near you. Ground you have already seen stays dimly drawn.
+- A match is two rounds and you **swap roles** between them. A tied match goes to sudden death. After each round you watch a replay showing both paths and which alarms were real.
 
-### Workspace commands
+### Ways to play
 
-- `npm run build:engine` — compile `@lantern-heist/engine` to `engine/dist/`
-- `npm run dev:client` — start client dev server (once B adds Vite config & script in `client/`)
-- `npm run dev:server` — runs the unimplemented `server/` stub (prints a not-implemented note)
-- `npm run sim` — run bot-vs-bot balance simulation (once A implements `tools/sim.ts`)
-
-## Day 1 first-push checklist
-
-1. **A pushes to `main`:** root workspace files, `.gitignore`, folder skeleton, `engine/src/config.ts`, `engine/src/types.ts`, and `package-lock.json`.
-2. **A drops the rules spec** (export of Rules Spec v3.2) into `docs/` as `Lantern_Heist_Rules_Spec_v3_2.md`. `engine/src/config.ts` and `engine/src/types.ts` already follow v3.2; read `docs/contract.md` before changing either.
-3. **B pushes right after to `main`:** `fixtures/*.json` matching `engine/src/types.ts` (see `fixtures/README.md`) and the Vite `client/` skeleton rendering one fixture. Once A's `viewFor` works, A replaces them with generated fixtures.
-4. Once both are on `main`, **do not change `engine/src/config.ts` or `engine/src/types.ts` without coordinating first.**
-
-## Git workflow
-
-- Branches: `a/engine-mapgen`, `b/client-fog`, etc. Short PRs; avoid leaving work unmerged > ~3 hours.
-- Commit prefixes: `engine:`, `bots:`, `server:`, `client:`, `infra:`, `docs:`.
-- Tags: `v0-vs-bot` (end of Day 1), `submit` (final submission build).
-- Day 2 hand-off: `createLocalSession()` is exported from `@lantern-heist/bots` (not the engine) matching the `CreateLocalSession` signature in `engine/src/types.ts`, for B's `client/src/net/localSession.ts`. Method names are frozen: `getView`, `submitAction`, `getReplay`, `getMatchState`, `nextRound`, `restart`.
-
-## Play & UI
-
-<!-- Owner: B -->
-
-### Run the client
-
-From the repository root (Node.js 20 or newer):
-
-```bash
-npm install
-npm run dev:client   # builds the engine, then starts the Vite dev server; open the URL it prints
-```
-
-For a production bundle use `npm run build` (output in `client/dist/`) and `npm run preview --workspace=@lantern-heist/client`. Play is local vs-bot only: the client runs `createLocalSession()` from `@lantern-heist/bots` in the browser, so no server or network connection is needed.
-
-### How a match works
-
-1. On the home screen choose **Thief** or **Guard**, pick an opponent (or **Random**) and press **Start match**.
-2. Each turn, choose one move or action, then **Lock in**. Both sides act at once; your opponent's choice is never shown.
-3. A match is two rounds, and you swap roles between rounds. A tied match goes to sudden death. After each round you see the result and a replay with both paths and every alarm marked real or fake.
-
-- **Thief:** stand next to a chest and pick its lock for 4 turns in a row. You can place 2 decoy alarms and use 3 lanterns per round.
-- **Guard:** end a turn on or next to the Thief. Both roles walk 1 tile a turn; the Guard can also **Leap** 2 tiles in a straight line once every other turn (cyan diamond tiles), and has 5 lanterns. If 30 turns pass with no chest opened, the Guard wins.
-- A lantern lets you see further, but your exact tile glows on your opponent's screen for that turn.
-- Terrain you have seen stays drawn dimly; what you see right now is bright. Chests are always shown.
+| Mode | What it is |
+| --- | --- |
+| **vs Bot** | Four opponents: Rookie, Sprinter, Hunter, Trickster. Runs entirely in your browser. |
+| **Play With a Friend** | Private room with an invitation code. Both players ready up and the host starts. Real-time over WebSockets. |
+| **Watch a demo** | A bot plays your side so you can see how a round flows. |
 
 ### Controls
 
 | Input | Action |
 | --- | --- |
-| Tap / click a lit tile | Plan a move (Guard: tap a cyan Leap landing to Leap) |
-| `W A S D` or arrow keys | Plan a move step by step (Guard: press the same direction twice to Leap) |
+| Tap / click a lit tile | Plan a move (Guard: tap a cyan landing tile to Leap) |
+| `W A S D` / arrow keys | Plan a move (Guard: press the same direction twice to Leap) |
 | `Q` | Lantern |
 | `E` | Pick the lock (Thief, next to a chest) |
 | `1` `2` `3` | Decoy alarm at chest A / B / C (Thief) |
 | `Space` | Wait |
 | `Enter` | Lock in |
-| `Esc` or `Backspace` | Clear the current selection |
-| `Esc` (help open) | Close the help overlay |
+| `Esc` / `Backspace` | Clear the selection |
 
-On touch screens the **Lock in** bar stays pinned to the bottom of the screen.
+Settings (sound, 8-second turn timer, zoom camera, reduce motion) are under the `?` button. The game is fully playable from the keyboard.
 
-### Settings
+---
 
-Open **How to play** (the `?` button) to find the settings. They are stored in this browser only (`lh.settings`).
+## How it runs on AWS
 
-| Setting | Effect |
-| --- | --- |
-| Sound | Soft synthesised effects. Default on. (Also a speaker button in-game.) |
-| 8-second turn timer | If time runs out you Wait; a move you had selected but not locked in does not count. Turn it off to see "No timer". Default on. The timer pauses while the help overlay is open. |
-| Zoom camera | Follows you on a 9 × 9 window; chests outside it show as arrows at the edge. Default off. (Also a button in-game.) |
-| Reduce motion | Turns off snow, fog and pulsing, and shows the replay fully drawn. Defaults to your system `prefers-reduced-motion`. |
-
-### Demo mode
-
-**Watch a demo match** on the home screen starts a match with a random bot and a random role. A bot plays your side, the turn timer is off and rounds advance on their own after the replay. Use **Stop demo** to leave.
-
-### Opponents
-
-Labels in the UI map to the bot ids in `bots/` (see `docs/balance/client_ux_handoff.md`):
-
-| UI label | Bot id | Behaviour |
-| --- | --- | --- |
-| Rookie | `camper` | Holds the centre and waits for an alarm. Ignores the early ping and makes occasional blunders. |
-| Sprinter | `rusher` | Beelines for the nearest chest. |
-| Hunter | `responder` | Reads alarms, rejects provably fake ones and tracks you down. The default. |
-| Trickster | `decoyBluffer` | Bluffs with decoys; not every alarm is real. |
-
-The handoff note lists Rookie, Bluffer and Hunter. The client adds Sprinter and uses "Trickster" as the label for `decoyBluffer`.
-
-### Accessibility and presentation
-
-Action controls are real buttons with pressed and disabled states. The board is a canvas with a descriptive `aria-label` (role, position, number of reachable tiles). Status text and the intel log are polite live regions. The settings are `role="switch"` toggles, and the help overlay is a modal dialog that Esc closes. The game is fully playable from the keyboard. Alarms use a bell icon and text chips (Alarm, Real, Decoy, Quiet, Empty) as well as colour. Drawing is capped at about 30 frames per second, and the layout works on narrow phones and on desktop.
-
-### Scope
-
-The browser client is local vs-bot play only. `client/src/net/wsSession.ts` exists but is not wired into any screen, and online rooms are not offered. The message format in `docs/contract.md` is design-only.
-
-## Run & Deploy
-
-<!-- Owner: A -->
-
-**Live URL (AWS Amplify Hosting):** _TBD — replace with deployed `https://...amplifyapp.com` URL after deploying._
-
-**Scope note:** This submission ships **play-vs-bot only**. `npm run build` compiles the pure TypeScript `engine/` and `bots/` packages and bundles `createLocalSession()` from `@lantern-heist/bots` directly into `client/dist/` (with relative `base: './'` paths in `client/vite.config.ts`). No backend server or WebSocket connection is required.
-
-### Local commands (Node.js `>= 20`)
-
-Run from the repository root:
-
-```bash
-npm install          # install all workspaces
-npm run dev:client   # build engine and start Vite dev server (local play vs bot)
-npm run build        # compile engine, bots, server stub, and static client/dist/
-npm run sim          # run bot-vs-bot balance sim (writes docs/balance/sim-*.json/csv)
-npm run smoke        # run 200-match smoke test against @lantern-heist/engine & bots
+```mermaid
+flowchart LR
+    P1[Player 1 browser] -->|HTTPS| AMP
+    P2[Player 2 browser] -->|HTTPS| AMP
+    AMP[AWS Amplify Hosting<br/>static client] -.served to.-> P1
+    P1 <-->|WSS| ALB
+    P2 <-->|WSS| ALB
+    ALB[Application Load Balancer] --> ECS[Amazon ECS Express Mode<br/>AWS Fargate task<br/>Node.js game server]
+    ECS --> ENG[Shared game engine]
+    ECS --> CW[Amazon CloudWatch Logs]
+    GH[GitHub Actions] -->|OIDC role, no stored keys| ECR[Amazon ECR]
+    ECR --> ECS
+    GH -->|push to main| AMP
 ```
 
-Additional checks: `npm run typecheck` and `npm test`. To preview the exact production bundle locally without a server, run `npm run preview --workspace=@lantern-heist/client`.
+| AWS service | What it does here |
+| --- | --- |
+| **AWS Amplify Hosting** | Builds and hosts the browser client. Redeploys automatically on every push to `main`. |
+| **Amazon ECS Express Mode on AWS Fargate** | Runs the Node.js WebSocket server that is the single source of truth for every online match. No servers to manage. |
+| **Application Load Balancer** | Gives the game server a public HTTPS / secure-WebSocket endpoint. Created by Express Mode. |
+| **Amazon ECR** | Stores the server's Docker image (`linux/amd64`, tagged with the Git commit SHA). |
+| **AWS IAM (OIDC federation)** | GitHub Actions assumes a role to push images. There are no long-lived AWS access keys. |
+| **Amazon CloudWatch** | Server logs and deployment visibility. |
 
-For `npm run sim` flags (e.g. `--rounds`, `--set`, `--steady-pick`), run `npm run sim -- --help`.
+Region: `ap-south-2` (Hyderabad).
 
-### Deploy static client on AWS Amplify Hosting
+### Why the server is authoritative
 
-**Option 1 — Connect GitHub repo (uses [amplify.yml](amplify.yml)):**
+Hidden information is the whole game, so the client is never trusted with it.
 
-1. Open the **AWS Amplify Console** and choose **Create new app** → **GitHub**.
-2. Select this repository and branch (`main`).
-3. Amplify auto-detects `amplify.yml` (`npm ci`, `npm run build`, artifact directory `client/dist`). Confirm the build image uses **Node.js 20+** (set via **App settings → Build settings** if needed).
-4. Deploy, open the generated `https://...amplifyapp.com` URL, and play one quick round vs bot to verify the live site loads with zero server calls.
+- The server runs the full game state. Clients only receive a **role-specific `View`**, never the full `GameState`.
+- Both players lock in a move each turn. The server resolves them **simultaneously**, so neither side can react to the other.
+- The map seed never leaves the server, because it could be used to rebuild hidden tiles.
+- Reconnect tokens are per-seat secrets. Refreshing the page or losing signal puts you back in the same match.
+- Origin allow-list, per-IP and per-connection rate limits, invalid-message limits and a 25-second heartbeat protect the public endpoint.
 
-**Option 2 — Manual upload (no repo connection needed):**
+The same engine runs in the browser for bot matches and on the server for online matches, so the rules cannot drift apart.
 
-1. Run `npm install` and `npm run build` locally.
-2. Zip the **contents** of `client/dist/` (`index.html` and `assets/` at the root of the zip).
-3. In **AWS Amplify Console**, choose **Create new app** → **Deploy without Git provider**, drag in the zip, and deploy.
-4. Open the generated HTTPS URL, play one round to verify, and paste the live URL above.
+---
+
+## Repository layout
+
+| Folder | Purpose |
+| --- | --- |
+| `engine/` | Pure TypeScript rules engine: map generation, simultaneous turn resolution, match flow, view sanitising. No DOM or Node-only APIs. |
+| `bots/` | Opponent strategies. They read only a `View`, never the game state. Also the in-browser local session. |
+| `server/` | Authoritative WebSocket server: rooms, lobby, timers, reconnects, rematches. |
+| `client/` | Vite + TypeScript browser client. Canvas-drawn board, no UI framework. |
+| `tools/` | Bot-vs-bot balance simulation and smoke test. |
+| `infra/` | [Deployment guide](infra/DEPLOYMENT.md) for AWS. |
+| `docs/` | [Writeup](docs/writeup.md), [rules spec](docs/Lantern_Heist_Rules_Spec_v3_2.md), [client/server contract](docs/contract.md), [balance reports](docs/balance/). |
+| `.github/workflows/` | CI (typecheck, tests, smoke) and the image build and push to ECR. |
+
+---
+
+## Run it locally
+
+Requires Node.js 20 or newer.
+
+```bash
+npm install
+npm run dev:client          # bot matches at the URL Vite prints
+```
+
+To test online rooms locally, use two terminals:
+
+```bash
+npm run dev:server          # ws://localhost:8080  (origin check is relaxed outside production)
+npm run dev:client          # then open two tabs with  ?ws=ws://localhost:8080  on the URL
+```
+
+Other commands:
+
+```bash
+npm run typecheck
+npm test                    # engine, bots and server tests
+npm run build               # engine, bots, server and the static client in client/dist/
+npm run sim                 # bot-vs-bot balance simulation (see: npm run sim -- --help)
+npm run smoke               # 200-match smoke test
+```
+
+### Deploy your own
+
+See [infra/DEPLOYMENT.md](infra/DEPLOYMENT.md). In short: build the root `Dockerfile`, push it to ECR, run it on ECS Express Mode with **one** task, set `ALLOWED_ORIGINS` to your Amplify origin, then set `VITE_WS_URL=wss://<your-service-domain>` in Amplify and rebuild.
+
+---
+
+## Testing and verification
+
+- **164 automated tests pass:** engine 92, bots 38, server 34 (`npm test`). The server suite covers room security, hidden-information sanitising, reconnects and rematches.
+- **Production protocol check** against the live AWS deployment: 19 checks passed, including a full online match of about 90 synchronised turns, 22 Guard Leaps, round transitions with role swapping, rematch, and disconnect / token reconnect. It also confirmed that origin restrictions work, a third player is rejected, and neither role is ever sent hidden data.
+- **Production browser check** with independent browser contexts: 11 checks passed, covering room creation and joining through the real UI, ready and start, role-specific screens, refresh and reconnect into the same match, invalid-code feedback, and no console errors.
+
+Not yet verified: long soak tests, large-scale concurrency, and behaviour during a deployment overlap.
+
+---
+
+## Known limitations
+
+These are deliberate first-release choices, not hidden bugs.
+
+- **Rooms live in server memory.** A server restart or redeploy ends active rooms and invalidates reconnect tokens. There is no Redis or database yet.
+- **One server task only.** Rooms are not shared between instances, so the service runs exactly one task. ECS Express Mode deployments can briefly overlap old and new tasks, so deploys should happen when no matches are active.
+- Idle rooms expire after about 15 minutes.
+
+**Future work:** move room state to a shared store (for example Amazon ElastiCache for Redis) so the server can scale horizontally and survive restarts, and add ranked matchmaking.
+
+---
+
+## Balance
+
+Bot-vs-bot simulations are in [`docs/balance/`](docs/balance/). The most recent full report ([`latest.md`](docs/balance/latest.md)) was run on config **v3.1.0**, before the Guard Leap was added in v3.2.0. The overall Guard / Thief split there was 53.3% / 46.7%. Treat it as a baseline, because Leap has not been re-simulated.
+
+---
+
+## AI tools used
+
+ChatGPT and Devin helped with coding.
+
+## Credits
+
+All art is drawn in code and all sound is synthesised in the browser. The only external assets are the Inter and Fraunces fonts, loaded from Google Fonts at runtime (both SIL Open Font License). See [client/public/assets/CREDITS.md](client/public/assets/CREDITS.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Charan Teja Siriprolu, Nukala Sree Vaayu
