@@ -193,6 +193,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .room-player b { display: block; font-size: 15px; font-weight: 600; }
 .room-player small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .room-player > span { flex: none; color: var(--muted); font-size: 13px; text-align: right; }
+.room-help { margin: -6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
 .room-status { padding: 14px 15px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card2); color: var(--ice); font-size: 15px; line-height: 1.45; }
 .room-status.is-error { border-color: #7a2b3b; background: var(--danger-bg); color: #ffc9ce; }
 .room-leave { align-self: center; }

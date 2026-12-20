@@ -19,6 +19,7 @@ export interface SeatState {
   readonly sessionToken: string;
   ws: WebSocket | null;
   connected: boolean;
+  ready: boolean;
   afkStreak: number;
   /** Total grace milliseconds consumed this round (T5 cap: graceTotalSeconds). */
   graceUsedMs: number;
@@ -73,6 +74,37 @@ export function normalizeRoomCode(raw: string): string | null {
 
 export function generateRoomCode(): string {
   return [...randomBytes(6)].map((byte) => ROOM_CODE_ALPHABET[byte & 31]!).join('');
+}
+
+export function updateLobbyStatus(room: RoomState): void {
+  if (room.match || room.round || room.status === 'closed') return;
+  const p1 = room.seats.p1;
+  const p2 = room.seats.p2;
+  if (!p1 || !p2) {
+    room.status = 'waiting_for_opponent';
+  } else if (p1.connected && p2.connected && p1.ready && p2.ready) {
+    room.status = 'ready_to_start';
+  } else {
+    room.status = 'waiting_for_players';
+  }
+}
+
+export function setRoomReady(room: RoomState, playerId: PlayerId, ready: boolean): RoomOperationError | null {
+  if (room.status === 'closed') {
+    return { kind: 'error', code: 'room_closed', message: 'This room is closed.' };
+  }
+  if (room.match || room.round || room.status === 'starting' || room.status === 'ready' || room.status === 'paused') {
+    return { kind: 'error', code: 'match_already_started', message: 'Readiness cannot change after the match starts.' };
+  }
+
+  const seat = room.seats[playerId];
+  if (!seat || !seat.connected || !seat.ws) {
+    return { kind: 'error', code: 'room_not_ready', message: 'Your player seat is not connected.' };
+  }
+  seat.ready = ready;
+  room.lastActivityMs = Date.now();
+  updateLobbyStatus(room);
+  return null;
 }
 
 function isCoord(value: unknown): value is Coord {
@@ -134,6 +166,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'create_room':
       return { type: 'create_room' };
+    case 'set_ready':
+      return typeof obj['ready'] === 'boolean' ? { type: 'set_ready', ready: obj['ready'] } : null;
+    case 'start_match':
+      return { type: 'start_match' };
     case 'lock': {
       const turn = obj['turn'];
       if (typeof turn !== 'number' || !Number.isInteger(turn) || turn < 1) return null;
@@ -294,6 +330,7 @@ export class RoomManager {
       existing.connected = true;
       this.socketToSeat.set(ws, { room: code, playerId: existing.playerId });
       room.lastActivityMs = Date.now();
+      updateLobbyStatus(room);
       return { kind: 'reconnected', room, seat: existing };
     }
 
@@ -305,6 +342,7 @@ export class RoomManager {
     room.seats.p2 = seat;
     this.bindSeat(room, seat, ws);
     room.lastActivityMs = Date.now();
+    updateLobbyStatus(room);
     const isFull = Boolean(room.seats.p1 && room.seats.p2);
     return { kind: 'joined', room, seat, isFull };
   }
@@ -337,6 +375,7 @@ export class RoomManager {
       sessionToken,
       ws,
       connected: true,
+      ready: false,
       afkStreak: 0,
       graceUsedMs: 0,
       graceTimer: null,
@@ -381,9 +420,27 @@ export class RoomManager {
     if (seat.ws === ws) {
       seat.ws = null;
       seat.connected = false;
+      updateLobbyStatus(room);
     }
     room.lastActivityMs = Date.now();
     return { room, seat };
+  }
+
+  releaseLobbySeat(ws: WebSocket): RoomState | null {
+    const ref = this.socketToSeat.get(ws);
+    if (!ref || ref.playerId !== 'p2') return null;
+    const room = this.rooms.get(ref.room);
+    const seat = room?.seats.p2;
+    if (!room || !seat || seat.ws !== ws || room.match || room.round) return null;
+
+    this.socketToSeat.delete(ws);
+    this.tokenToSeat.delete(seat.sessionToken);
+    seat.ws = null;
+    seat.connected = false;
+    delete room.seats.p2;
+    room.lastActivityMs = Date.now();
+    updateLobbyStatus(room);
+    return room;
   }
 
   closeAll(): void {

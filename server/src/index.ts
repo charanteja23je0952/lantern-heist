@@ -12,7 +12,7 @@ import {
   startMatchInRoom,
   submitLock,
 } from './engineLoop.js';
-import { RoomManager, parseClientMessage, sendMessage } from './rooms.js';
+import { RoomManager, parseClientMessage, sendMessage, setRoomReady } from './rooms.js';
 
 export interface LanternServerOptions {
   readonly port?: number;
@@ -159,11 +159,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
           isHost: false,
           sessionToken: seat.sessionToken,
         });
-        if (res.isFull && !room.match) {
-          startMatchInRoom(room);
-        } else {
-          broadcastRoomStatus(room);
-        }
+        broadcastRoomStatus(room);
         return;
       }
 
@@ -173,6 +169,19 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
         return;
       }
       const { room, seat } = bound;
+
+      if (msg.type === 'set_ready') {
+        const error = setRoomReady(room, seat.playerId, msg.ready);
+        if (error) sendRoomError(ws, error.code, error.message);
+        else broadcastRoomStatus(room);
+        return;
+      }
+
+      if (msg.type === 'start_match') {
+        const error = startMatchInRoom(room, seat.playerId);
+        if (error) sendRoomError(ws, error.code, error.message);
+        return;
+      }
 
       if (msg.type === 'lock') {
         submitLock(room, seat.playerId, msg.turn, msg.action);
@@ -185,9 +194,12 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
       }
 
       if (msg.type === 'leave') {
-        const detached = rooms.detach(ws);
-        if (detached) {
-          onSeatDisconnected(detached.room, detached.seat);
+        const released = rooms.releaseLobbySeat(ws);
+        if (released) {
+          broadcastRoomStatus(released);
+        } else {
+          const detached = rooms.detach(ws);
+          if (detached) onSeatDisconnected(detached.room, detached.seat);
         }
         ws.close(1000, 'Left room');
       }

@@ -5,6 +5,7 @@ import type {
   PlayerId,
   ReplayPayload,
   RoomErrorCode,
+  RoomPlayerStatus,
   RoomPhase,
   ServerMessage,
   View,
@@ -28,8 +29,12 @@ export interface RoomSessionState {
   readonly playerId: PlayerId | null;
   readonly isHost: boolean | null;
   readonly status: RoomPhase | null;
+  readonly hostPlayerId: PlayerId | null;
+  readonly players: readonly RoomPlayerStatus[];
   readonly connected: boolean;
   readonly matchStarted: boolean;
+  readonly readyPending: boolean | null;
+  readonly startPending: boolean;
   readonly error: { readonly code: RoomErrorCode | 'connection_failed'; readonly message: string } | null;
 }
 
@@ -41,7 +46,11 @@ export class WsSession implements GameSession {
   private playerId: PlayerId | null = null;
   private isHost: boolean | null = null;
   private roomStatus: RoomPhase | null = null;
+  private hostPlayerId: PlayerId | null = null;
+  private players: readonly RoomPlayerStatus[] = [];
   private matchStarted = false;
+  private readyPending: boolean | null = null;
+  private startPending = false;
   private error: RoomSessionState['error'] = null;
   private sessionToken: string | undefined;
   private view: View | null = null;
@@ -114,19 +123,36 @@ export class WsSession implements GameSession {
         this.isHost = message.isHost;
         this.sessionToken = message.sessionToken;
         this.error = null;
+        this.readyPending = null;
+        this.startPending = false;
         try {
           sessionStorage.setItem(`${TOKEN_KEY}${message.room}`, message.sessionToken);
         } catch {
           // Reconnect is best-effort when session storage is unavailable.
         }
       } else if (message.type === 'room_status') {
-        if (message.room === this.roomCode) this.roomStatus = message.status;
+        if (message.room === this.roomCode) {
+          this.roomStatus = message.status;
+          this.hostPlayerId = message.hostPlayerId;
+          this.players = message.players;
+          this.error = null;
+          if (this.readyPending !== null) {
+            const ownStatus = this.players.find((player) => player.playerId === this.playerId);
+            if (ownStatus?.ready === this.readyPending) this.readyPending = null;
+          }
+          if (message.status === 'ready' || message.status === 'closed') this.startPending = false;
+        }
       } else if (message.type === 'view') this.view = message.view;
       else if (message.type === 'match') {
         this.match = message.match;
         this.matchStarted = true;
+        this.startPending = false;
       } else if (message.type === 'replay') this.replay = message.replay;
-      else if (message.type === 'error') this.error = { code: message.code, message: message.message };
+      else if (message.type === 'error') {
+        this.error = { code: message.code, message: message.message };
+        this.readyPending = null;
+        this.startPending = false;
+      }
       this.emit();
     };
 
@@ -162,8 +188,12 @@ export class WsSession implements GameSession {
       playerId: this.playerId,
       isHost: this.isHost,
       status: this.roomStatus,
+      hostPlayerId: this.hostPlayerId,
+      players: this.players,
       connected: this.connected,
       matchStarted: this.matchStarted,
+      readyPending: this.readyPending,
+      startPending: this.startPending,
       error: this.error,
     };
   }
@@ -186,6 +216,22 @@ export class WsSession implements GameSession {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const message: ClientMessage = { type: 'next_round' };
     this.ws.send(JSON.stringify(message));
+  }
+  setReady(ready: boolean): void {
+    if (!this.playerId || this.readyPending !== null || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.error = null;
+    this.readyPending = ready;
+    const message: ClientMessage = { type: 'set_ready', ready };
+    this.ws.send(JSON.stringify(message));
+    this.emit();
+  }
+  startMatch(): void {
+    if (!this.isHost || this.startPending || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.error = null;
+    this.startPending = true;
+    const message: ClientMessage = { type: 'start_match' };
+    this.ws.send(JSON.stringify(message));
+    this.emit();
   }
   onUpdate(callback: () => void): () => void {
     this.listeners.add(callback);

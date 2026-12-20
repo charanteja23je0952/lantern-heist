@@ -360,13 +360,32 @@ export type RoomErrorCode =
   | 'invalid_reconnect_token'
   | 'already_joined'
   | 'room_code_unavailable'
-  | 'rate_limited';
+  | 'rate_limited'
+  | 'not_host'
+  | 'room_not_ready'
+  | 'match_already_started';
 
-export type RoomPhase = 'waiting_for_opponent' | 'ready' | 'paused' | 'closed';
+export type RoomPhase =
+  | 'waiting_for_opponent'
+  | 'waiting_for_players'
+  | 'ready_to_start'
+  | 'starting'
+  | 'ready'
+  | 'paused'
+  | 'closed';
+
+export interface RoomPlayerStatus {
+  readonly playerId: PlayerId;
+  readonly isHost: boolean;
+  readonly connected: boolean;
+  readonly ready: boolean;
+}
 
 export type ClientMessage =
   | { readonly type: 'create_room' }
   | { readonly type: 'join'; readonly room: string; readonly sessionToken?: string }
+  | { readonly type: 'set_ready'; readonly ready: boolean }
+  | { readonly type: 'start_match' }
   | LockMessage
   | { readonly type: 'next_round' }
   | { readonly type: 'leave' };
@@ -397,6 +416,8 @@ export type ServerMessage =
       readonly type: 'room_status';
       readonly room: string;
       readonly status: RoomPhase;
+      readonly hostPlayerId: PlayerId;
+      readonly players: readonly RoomPlayerStatus[];
       readonly turnDeadlineMs?: number;
       readonly graceRemainingMs?: number;
     }

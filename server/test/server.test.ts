@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { makeConfig, type ClientMessage, type ServerMessage } from '@lantern-heist/engine';
+import { startMatchInRoom } from '../src/engineLoop.js';
 import { createLanternServer, type LanternServerHandle } from '../src/index.js';
 
 interface TestClient {
@@ -13,6 +14,7 @@ interface TestClient {
     type: T,
     predicate?: (msg: Extract<ServerMessage, { type: T }>) => boolean,
     timeoutMs?: number,
+    afterIndex?: number,
   ): Promise<Extract<ServerMessage, { type: T }>>;
   close(): Promise<void>;
 }
@@ -22,6 +24,7 @@ async function connectClient(port: number): Promise<TestClient> {
   const messages: ServerMessage[] = [];
   const waiters: Array<{
     type: ServerMessage['type'];
+    afterIndex: number;
     predicate?: (msg: ServerMessage) => boolean;
     resolve: (msg: ServerMessage) => void;
     reject: (err: Error) => void;
@@ -33,7 +36,8 @@ async function connectClient(port: number): Promise<TestClient> {
     messages.push(msg);
     for (let i = waiters.length - 1; i >= 0; i--) {
       const w = waiters[i]!;
-      if (w.type === msg.type && (!w.predicate || w.predicate(msg))) {
+      const messageIndex = messages.length - 1;
+      if (w.type === msg.type && messageIndex >= w.afterIndex && (!w.predicate || w.predicate(msg))) {
         clearTimeout(w.timer);
         waiters.splice(i, 1);
         w.resolve(msg);
@@ -52,8 +56,8 @@ async function connectClient(port: number): Promise<TestClient> {
     send(msg) {
       ws.send(JSON.stringify(msg));
     },
-    waitFor(type, predicate, timeoutMs = 2500) {
-      const existing = messages.find(
+    waitFor(type, predicate, timeoutMs = 2500, afterIndex = 0) {
+      const existing = messages.slice(afterIndex).find(
         (m) => m.type === type && (!predicate || predicate(m as Extract<ServerMessage, { type: typeof type }>)),
       );
       if (existing) {
@@ -65,6 +69,7 @@ async function connectClient(port: number): Promise<TestClient> {
         }, timeoutMs);
         waiters.push({
           type,
+          afterIndex,
           ...(predicate ? { predicate: (m) => predicate(m as Extract<ServerMessage, { type: typeof type }>) } : {}),
           resolve: (m) => resolve(m as Extract<ServerMessage, { type: typeof type }>),
           reject,
@@ -90,6 +95,31 @@ async function createRoom(client: TestClient) {
 async function joinRoom(client: TestClient, room: string, sessionToken?: string) {
   client.send({ type: 'join', room, ...(sessionToken ? { sessionToken } : {}) });
   return client.waitFor('room_joined');
+}
+
+async function setReady(client: TestClient, playerId: 'p1' | 'p2', ready: boolean) {
+  const afterIndex = client.messages.length;
+  client.send({ type: 'set_ready', ready });
+  return client.waitFor(
+    'room_status',
+    (message) => message.players.some((player) => player.playerId === playerId && player.ready === ready),
+    2500,
+    afterIndex,
+  );
+}
+
+async function readyBoth(c1: TestClient, c2: TestClient): Promise<void> {
+  await setReady(c1, 'p1', true);
+  c2.send({ type: 'set_ready', ready: true });
+  const bothReady = (message: Extract<ServerMessage, { type: 'room_status' }>) =>
+    message.players.length === 2 && message.players.every((player) => player.ready);
+  await Promise.all([c1.waitFor('room_status', bothReady), c2.waitFor('room_status', bothReady)]);
+}
+
+async function startMatch(c1: TestClient, c2: TestClient): Promise<void> {
+  await readyBoth(c1, c2);
+  c1.send({ type: 'start_match' });
+  await Promise.all([c1.waitFor('match'), c2.waitFor('match')]);
 }
 
 function getHealth(port: number): Promise<{ status: number; body: string }> {
@@ -197,7 +227,7 @@ test('invalid and nonexistent invitation codes are rejected without creating roo
   }
 });
 
-test('two clients join an existing room, receive sanitised role views, and third client is rejected', async () => {
+test('two clients join an existing room without starting it; third client is rejected', async () => {
   const srv = await startTestServer();
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
@@ -214,23 +244,214 @@ test('two clients join an existing room, receive sanitised role views, and third
     assert.ok(!JSON.stringify(c2.messages).includes(created.sessionToken));
     assert.ok(!JSON.stringify(c1.messages).includes(j2.sessionToken));
 
-    const v1 = await c1.waitFor('view');
-    const v2 = await c2.waitFor('view');
-    assert.notEqual(v1.view.role, v2.view.role);
-
-    const guardView = v1.view.role === 'guard' ? v1.view : v2.view;
-    assert.equal('thief' in guardView, false);
-    assert.equal('alarmLabels' in guardView, false);
+    const waiting1 = await c1.waitFor('room_status', (m) => m.status === 'waiting_for_players');
+    const waiting2 = await c2.waitFor('room_status', (m) => m.status === 'waiting_for_players');
+    assert.equal(waiting1.hostPlayerId, 'p1');
+    assert.equal(waiting2.hostPlayerId, 'p1');
+    assert.deepEqual(waiting1.players, waiting2.players);
+    assert.deepEqual(waiting1.players.map((player) => [player.playerId, player.connected, player.ready]), [
+      ['p1', true, false],
+      ['p2', true, false],
+    ]);
+    assert.equal(c1.messages.some((m) => m.type === 'view' || m.type === 'match'), false);
+    assert.equal(c2.messages.some((m) => m.type === 'view' || m.type === 'match'), false);
+    assert.equal('sessionToken' in waiting1, false);
+    assert.equal('sessionToken' in waiting2, false);
     assert.equal('opponentLocked' in st1, false);
-
-    assert.equal(c1.messages.some((m) => m.type === 'replay'), false);
-    assert.equal(c2.messages.some((m) => m.type === 'replay'), false);
 
     c3.send({ type: 'join', room: created.room });
     const err = await c3.waitFor('error', (m) => m.code === 'room_full');
     assert.match(err.message, /two players/i);
   } finally {
     await Promise.all([c1.close(), c2.close(), c3.close()]);
+    await srv.close();
+  }
+});
+
+test('readiness toggles independently and every authoritative update reaches both players', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    const c2BeforeReady = c2.messages.length;
+
+    const p1Ready = await setReady(c1, 'p1', true);
+    const p1ReadyOnC2 = await c2.waitFor(
+      'room_status',
+      (message) => message.players.find((player) => player.playerId === 'p1')?.ready === true &&
+        message.players.find((player) => player.playerId === 'p2')?.ready === false,
+      2500,
+      c2BeforeReady,
+    );
+    assert.equal(p1Ready.status, 'waiting_for_players');
+    assert.deepEqual(p1Ready.players, p1ReadyOnC2.players);
+    assert.equal(c1.messages.some((message) => message.type === 'match'), false);
+
+    const c2BeforeReset = c2.messages.length;
+    const p1NotReady = await setReady(c1, 'p1', false);
+    const p1NotReadyOnC2 = await c2.waitFor(
+      'room_status',
+      (message) => message.players.find((player) => player.playerId === 'p1')?.ready === false,
+      2500,
+      c2BeforeReset,
+    );
+    assert.deepEqual(p1NotReady.players, p1NotReadyOnC2.players);
+    assert.equal(p1NotReady.players.find((player) => player.playerId === 'p1')?.ready, false);
+    assert.equal(p1NotReady.players.find((player) => player.playerId === 'p2')?.ready, false);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('only the host can start, both players must be ready, and duplicate start is rejected', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 10 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await setReady(c1, 'p1', true);
+
+    c1.send({ type: 'start_match' });
+    const oneReady = await c1.waitFor('error', (message) => message.code === 'room_not_ready');
+    assert.match(oneReady.message, /both players/i);
+    assert.equal(srv.rooms.get(created.room)?.match, null);
+
+    const c1BeforeP2Ready = c1.messages.length;
+    await setReady(c2, 'p2', true);
+    const readyToStart = await c1.waitFor('room_status', (message) => message.status === 'ready_to_start', 2500, c1BeforeP2Ready);
+    assert.equal(readyToStart.players.every((player) => player.connected && player.ready), true);
+
+    c2.send({ type: 'start_match' });
+    const nonHost = await c2.waitFor('error', (message) => message.code === 'not_host');
+    assert.match(nonHost.message, /only the room host/i);
+    assert.equal(srv.rooms.get(created.room)?.match, null);
+
+    c1.send({ type: 'start_match' });
+    await Promise.all([c1.waitFor('match'), c2.waitFor('match')]);
+    assert.ok(srv.rooms.get(created.room)?.match);
+    assert.equal(c1.messages.filter((message) => message.type === 'match').length, 1);
+    assert.equal(c2.messages.filter((message) => message.type === 'match').length, 1);
+
+    c1.send({ type: 'start_match' });
+    const duplicate = await c1.waitFor('error', (message) => message.code === 'match_already_started');
+    assert.match(duplicate.message, /already started/i);
+    assert.equal(c1.messages.filter((message) => message.type === 'match').length, 1);
+    assert.equal(c2.messages.filter((message) => message.type === 'match').length, 1);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('disconnected readiness is preserved but cannot start until the same seat reconnects', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 10 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  let c2b: TestClient | null = null;
+  try {
+    const created = await createRoom(c1);
+    const joined = await joinRoom(c2, created.room);
+    await readyBoth(c1, c2);
+
+    await c2.close();
+    const disconnected = await c1.waitFor(
+      'room_status',
+      (message) => message.status === 'waiting_for_players' &&
+        message.players.find((player) => player.playerId === 'p2')?.connected === false,
+    );
+    const disconnectedP2 = disconnected.players.find((player) => player.playerId === 'p2');
+    assert.equal(disconnectedP2?.ready, true);
+    assert.equal(disconnectedP2?.connected, false);
+
+    c1.send({ type: 'start_match' });
+    await c1.waitFor('error', (message) => message.code === 'room_not_ready');
+    assert.equal(srv.rooms.get(created.room)?.match, null);
+
+    c2b = await connectClient(srv.port);
+    c2b.send({ type: 'join', room: created.room, sessionToken: joined.sessionToken });
+    const reconnected = await c2b.waitFor('room_reconnected');
+    assert.equal(reconnected.playerId, 'p2');
+    assert.equal(reconnected.isHost, false);
+    const resumed = await c2b.waitFor('room_status', (message) => message.status === 'ready_to_start');
+    assert.deepEqual(resumed.players.find((player) => player.playerId === 'p2'), {
+      playerId: 'p2',
+      isHost: false,
+      connected: true,
+      ready: true,
+    });
+
+    c1.send({ type: 'start_match' });
+    await Promise.all([c1.waitFor('match'), c2b.waitFor('match')]);
+    assert.ok(srv.rooms.get(created.room)?.match);
+  } finally {
+    await Promise.all([c1.close(), c2.close(), ...(c2b ? [c2b.close()] : [])]);
+    await srv.close();
+  }
+});
+
+test('a disconnected host cannot start even when both seats were Ready', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await readyBoth(c1, c2);
+    await c1.close();
+    const disconnected = await c2.waitFor(
+      'room_status',
+      (message) => message.status === 'waiting_for_players' &&
+        message.players.find((player) => player.playerId === 'p1')?.connected === false,
+    );
+    assert.equal(disconnected.players.find((player) => player.playerId === 'p1')?.ready, true);
+    c2.send({ type: 'start_match' });
+    await c2.waitFor('error', (message) => message.code === 'not_host');
+
+    const hostStart = startMatchInRoom(srv.rooms.get(created.room)!, 'p1');
+    assert.equal(hostStart?.code, 'room_not_ready');
+    assert.equal(srv.rooms.get(created.room)?.match, null);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('a released lobby seat does not transfer readiness or reconnect credentials', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  const c3 = await connectClient(srv.port);
+  const c2b = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    const previousSeat = await joinRoom(c2, created.room);
+    await setReady(c2, 'p2', true);
+
+    c2.send({ type: 'leave' });
+    const vacant = await c1.waitFor(
+      'room_status',
+      (message) => message.status === 'waiting_for_opponent' && !message.players.some((player) => player.playerId === 'p2'),
+    );
+    assert.equal(vacant.players.find((player) => player.playerId === 'p1')?.ready, false);
+
+    const replacement = await joinRoom(c3, created.room);
+    assert.equal(replacement.playerId, 'p2');
+    const replacementStatus = await c1.waitFor(
+      'room_status',
+      (message) => message.players.some((player) => player.playerId === 'p2'),
+    );
+    assert.equal(replacementStatus.players.find((player) => player.playerId === 'p2')?.ready, false);
+
+    c2b.send({ type: 'join', room: created.room, sessionToken: previousSeat.sessionToken });
+    const oldToken = await c2b.waitFor('error', (message) => message.code === 'invalid_reconnect_token');
+    assert.match(oldToken.message, /invalid/i);
+    assert.equal(srv.rooms.get(created.room)?.seats.p2?.sessionToken, replacement.sessionToken);
+  } finally {
+    await Promise.all([c1.close(), c2.close(), c3.close(), c2b.close()]);
     await srv.close();
   }
 });
@@ -308,6 +529,7 @@ test('simultaneous lock resolves once; stale and duplicate locks are ignored', a
   try {
     const created = await createRoom(c1);
     await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     // Stale turn lock ignored.
@@ -338,6 +560,7 @@ test('turn timeout auto-submits wait and advances the turn', async () => {
   try {
     const created = await createRoom(c1);
     await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     const v1Next = await c1.waitFor('view', (m) => m.view.turn === 2, 2000);
@@ -356,6 +579,7 @@ test('reconnect with sessionToken restores seat and current view', async () => {
   try {
     const j1 = await createRoom(c1);
     await joinRoom(c2, j1.room);
+    await startMatch(c1, c2);
     const v1Before = await c1.waitFor('view');
 
     await c1.close();
@@ -381,6 +605,7 @@ test('finishing a round emits match and replay, and next_round swaps roles', asy
   try {
     const created = await createRoom(c1);
     await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
     const v1R1 = await c1.waitFor('view', (m) => m.view.roundNumber === 1);
     await c2.waitFor('view', (m) => m.view.roundNumber === 1);
 
@@ -413,6 +638,7 @@ test('disconnect pauses the turn clock and reconnect resumes it', async () => {
   try {
     const j1 = await createRoom(c1);
     const j2 = await joinRoom(c2, j1.room);
+    await startMatch(c1, c2);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     await c2.close();
@@ -448,6 +674,7 @@ test('grace expiry forfeits the disconnected player and closes the room', async 
   try {
     const created = await createRoom(c1);
     await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     await c2.close();
@@ -476,6 +703,7 @@ test('afkLimit consecutive timeouts forfeits the AFK player', async () => {
   try {
     const created = await createRoom(c1);
     await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     const replay = await c1.waitFor('replay', undefined, 3000);

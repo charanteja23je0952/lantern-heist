@@ -161,6 +161,11 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
       <div class="room-player"><div><b id="playerOneTitle">Player 1</b><small id="playerOneDetail">Waiting for room details</small></div><span id="playerOneStatus"></span></div>
       <div class="room-player"><div><b id="playerTwoTitle">Player 2</b><small id="playerTwoDetail">Waiting for a player</small></div><span id="playerTwoStatus"></span></div>
     </div>
+    <button class="cta hidden" id="readyButton" type="button" aria-pressed="false">Ready</button>
+    <p class="room-help hidden" id="readyHelp" aria-live="polite"></p>
+    <button class="cta hidden" id="startButton" type="button">Start Match</button>
+    <p class="room-help hidden" id="startHelp" aria-live="polite"></p>
+    <p class="room-help hidden" id="hostWait" role="status" aria-live="polite"></p>
     <div class="room-status" id="roomStatus" role="status" aria-live="polite"></div>
     <button class="ghost hidden" id="retry" type="button">Try again</button>
   </div>`;
@@ -170,16 +175,29 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
   const copyStatus = $(root, '#copyStatus');
   const statusEl = $(root, '#roomStatus');
   const retryButton = $<HTMLButtonElement>(root, '#retry');
+  const readyButton = $<HTMLButtonElement>(root, '#readyButton');
+  const readyHelp = $(root, '#readyHelp');
+  const startButton = $<HTMLButtonElement>(root, '#startButton');
+  const startHelp = $(root, '#startHelp');
+  const hostWait = $(root, '#hostWait');
   const defaultState: RoomSessionState = {
     roomCode: null,
     playerId: null,
     isHost: null,
     status: null,
+    hostPlayerId: null,
+    players: [],
     connected: false,
     matchStarted: false,
+    readyPending: null,
+    startPending: false,
     error: deps.initialError ? { code: 'connection_failed', message: deps.initialError } : null,
   };
   const session = deps.session;
+  const ownReadyPlayer = () => {
+    const state = session?.getRoomState();
+    return state?.players.find((player) => player.playerId === state.playerId);
+  };
 
   const render = (): void => {
     const state = session?.getRoomState() ?? defaultState;
@@ -188,34 +206,81 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
 
     const playerOneSelf = state.playerId === 'p1';
     const playerTwoSelf = state.playerId === 'p2';
+    const playerOne = state.players.find((player) => player.playerId === 'p1');
+    const playerTwo = state.players.find((player) => player.playerId === 'p2');
+    const ownPlayer = state.players.find((player) => player.playerId === state.playerId);
     $(root, '#playerOneTitle').textContent = playerOneSelf
       ? 'You · Host · Player 1'
       : playerTwoSelf
         ? 'Host · Player 1'
         : 'Player 1';
-    $(root, '#playerOneDetail').textContent = playerOneSelf
-      ? (state.connected ? 'Connected to room' : 'Reconnecting')
-      : playerTwoSelf
-        ? 'Room creator'
-        : 'Waiting for server details';
-    $(root, '#playerOneStatus').textContent = playerOneSelf ? (state.connected ? 'Connected' : 'Reconnecting') : '';
+    $(root, '#playerOneDetail').textContent = playerOne
+      ? playerOne.ready ? 'Ready' : 'Not Ready'
+        : state.status === 'waiting_for_opponent'
+          ? 'Room creator'
+          : 'Waiting for server details';
+    $(root, '#playerOneStatus').textContent = playerOne ? (playerOne.connected ? 'Connected' : 'Disconnected') : '';
     $(root, '#playerTwoTitle').textContent = playerTwoSelf ? 'You · Player 2' : 'Player 2';
-    $(root, '#playerTwoDetail').textContent = playerTwoSelf
-      ? (state.connected ? 'Connected to room' : 'Reconnecting')
-      : state.status === 'waiting_for_opponent'
+    $(root, '#playerTwoDetail').textContent = playerTwo
+      ? playerTwo.ready ? 'Ready' : 'Not Ready'
+        : state.status === 'waiting_for_opponent'
         ? 'Waiting for a player'
-        : state.matchStarted
-          ? 'Joined'
-          : 'Waiting for room status';
-    $(root, '#playerTwoStatus').textContent = playerTwoSelf ? (state.connected ? 'Connected' : 'Reconnecting') : '';
+        : 'Waiting for room status';
+    $(root, '#playerTwoStatus').textContent = playerTwo ? (playerTwo.connected ? 'Connected' : 'Disconnected') : '';
+
+    const inLobby =
+      state.status === 'waiting_for_opponent' ||
+      state.status === 'waiting_for_players' ||
+      state.status === 'ready_to_start';
+    readyButton.classList.toggle('hidden', !inLobby || !ownPlayer);
+    readyButton.disabled = !state.connected || state.readyPending !== null;
+    readyButton.setAttribute('aria-pressed', String(ownPlayer?.ready === true));
+    readyButton.textContent = state.readyPending !== null ? 'Updating…' : ownPlayer?.ready ? 'Set Not Ready' : 'Set Ready';
+    readyHelp.classList.toggle('hidden', !inLobby || !ownPlayer);
+    readyHelp.textContent = state.readyPending !== null
+      ? 'Waiting for server confirmation…'
+      : !state.connected
+        ? 'Reconnect before changing your Ready status.'
+        : ownPlayer?.ready
+          ? 'Your Ready status is confirmed by the server.'
+          : 'Mark yourself Ready when you are set.';
+
+    const canStart =
+      state.status === 'ready_to_start' &&
+      state.players.length === 2 &&
+      state.players.every((player) => player.connected && player.ready);
+    const showStart = state.isHost === true && inLobby;
+    startButton.classList.toggle('hidden', !showStart);
+    startButton.disabled = !canStart || state.startPending || !state.connected;
+    startButton.textContent = state.startPending ? 'Starting…' : 'Start Match';
+    startHelp.classList.toggle('hidden', !showStart);
+    startHelp.textContent = state.startPending
+      ? 'Waiting for server confirmation…'
+      : !playerTwo
+        ? 'Waiting for a second player.'
+        : state.players.some((player) => !player.connected)
+          ? 'Both players must be connected.'
+          : state.players.some((player) => !player.ready)
+            ? 'Both players must be Ready.'
+            : 'Both players are Ready. You can start the match.';
+    const showHostWait = state.isHost === false && inLobby && ownPlayer !== undefined;
+    hostWait.classList.toggle('hidden', !showHostWait);
+    hostWait.textContent = state.status === 'ready_to_start' ? 'Waiting for host to start…' : 'Waiting for both players to be Ready…';
 
     statusEl.classList.toggle('is-error', Boolean(state.error));
     if (state.error) statusEl.textContent = state.error.message;
     else if (!state.connected) statusEl.textContent = state.playerId ? 'Connection interrupted. Reconnecting…' : 'Connecting to the room server…';
     else if (state.status === 'waiting_for_opponent') statusEl.textContent = 'Waiting for a friend to join.';
+    else if (state.status === 'waiting_for_players') {
+      statusEl.textContent = state.players.some((player) => !player.connected)
+        ? 'A player needs to reconnect.'
+        : 'Waiting for players to get Ready.';
+    }
+    else if (state.status === 'ready_to_start') statusEl.textContent = state.isHost ? 'Both players are Ready.' : 'Both players are Ready. Waiting for the host.';
+    else if (state.status === 'starting') statusEl.textContent = 'Starting match…';
     else if (state.status === 'paused') statusEl.textContent = 'Room paused while a connection recovers.';
     else if (state.status === 'closed') statusEl.textContent = 'This room is closed.';
-    else if (state.matchStarted || state.status === 'ready') statusEl.textContent = 'Both players joined. Match is starting.';
+    else if (state.matchStarted || state.status === 'ready') statusEl.textContent = 'Match started.';
     else statusEl.textContent = state.playerId ? 'Connected. Waiting for room status…' : 'Creating your invitation room…';
 
     retryButton.classList.toggle('hidden', !(state.error && !state.playerId));
@@ -244,6 +309,11 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
 
   render();
   copyButton.addEventListener('click', copyCode);
+  readyButton.addEventListener('click', () => {
+    const player = ownReadyPlayer();
+    if (player) session?.setReady(!player.ready);
+  });
+  startButton.addEventListener('click', () => session?.startMatch());
   retryButton.addEventListener('click', deps.onRetry);
   $(root, '#leaveTop').addEventListener('click', deps.onLeave);
 

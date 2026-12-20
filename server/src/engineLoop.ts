@@ -14,7 +14,15 @@ import {
   type Role,
   type ServerMessage,
 } from '@lantern-heist/engine';
-import { clearGraceTimers, clearRoomTimers, sendMessage, type RoomState, type SeatState } from './rooms.js';
+import {
+  clearGraceTimers,
+  clearRoomTimers,
+  sendMessage,
+  updateLobbyStatus,
+  type RoomOperationError,
+  type RoomState,
+  type SeatState,
+} from './rooms.js';
 
 function roleOf(round: GameState, playerId: PlayerId): Role {
   return round.players.thief.id === playerId ? 'thief' : 'guard';
@@ -56,10 +64,18 @@ function earliestGraceRemainingMs(room: RoomState): number | null {
 
 export function roomStatusMessage(room: RoomState): ServerMessage {
   const graceRemainingMs = room.status === 'paused' ? earliestGraceRemainingMs(room) : null;
+  const players = (['p1', 'p2'] as const).flatMap((playerId) => {
+    const seat = room.seats[playerId];
+    return seat
+      ? [{ playerId, isHost: room.hostPlayerId === playerId, connected: seat.connected, ready: seat.ready }]
+      : [];
+  });
   return {
     type: 'room_status',
     room: room.room,
     status: room.status,
+    hostPlayerId: room.hostPlayerId,
+    players,
     ...(room.turnDeadlineMs !== null ? { turnDeadlineMs: room.turnDeadlineMs } : {}),
     ...(graceRemainingMs !== null ? { graceRemainingMs } : {}),
   };
@@ -98,8 +114,28 @@ export function startTurnTimer(room: RoomState): void {
   }, durationMs);
 }
 
-export function startMatchInRoom(room: RoomState): void {
-  if (room.match) return;
+export function startMatchInRoom(room: RoomState, playerId: PlayerId): RoomOperationError | null {
+  if (room.status === 'closed') {
+    return { kind: 'error', code: 'room_closed', message: 'This room is closed.' };
+  }
+  if (playerId !== room.hostPlayerId) {
+    return { kind: 'error', code: 'not_host', message: 'Only the room host can start the match.' };
+  }
+  if (room.match || room.round || room.status === 'starting' || room.status === 'ready' || room.status === 'paused') {
+    return { kind: 'error', code: 'match_already_started', message: 'The match has already started.' };
+  }
+  const p1 = room.seats.p1;
+  const p2 = room.seats.p2;
+  if (
+    room.status !== 'ready_to_start' ||
+    !p1 || !p2 ||
+    !p1.connected || !p2.connected ||
+    !p1.ready || !p2.ready
+  ) {
+    return { kind: 'error', code: 'room_not_ready', message: 'Both players must be connected and Ready before the host can start.' };
+  }
+
+  room.status = 'starting';
   const match = createMatch({ seed: room.seed, matchId: `room-${room.room}-${room.seed}` });
   const roles = rolesForRound(match, 1);
   const round = createRound({
@@ -121,6 +157,7 @@ export function startMatchInRoom(room: RoomState): void {
   broadcast(room, { type: 'match', match });
   sendViewsToAll(room);
   pauseForDisconnectedSeats(room);
+  return null;
 }
 
 export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
@@ -319,7 +356,11 @@ function expireGrace(room: RoomState, seat: SeatState): void {
  */
 export function onSeatDisconnected(room: RoomState, seat: SeatState): void {
   const round = room.round;
-  if (!round || round.phase !== 'active') return;
+  if (!round || round.phase !== 'active') {
+    updateLobbyStatus(room);
+    broadcastRoomStatus(room);
+    return;
+  }
   if (room.status !== 'ready' && room.status !== 'paused') return;
   if (seat.graceTimer !== null) return;
 
@@ -369,6 +410,7 @@ export function onSeatReconnected(room: RoomState, seat: SeatState): void {
     seat.graceEndsAtMs = null;
   }
 
+  updateLobbyStatus(room);
   if (room.status === 'paused' && !anySeatInGrace(room)) {
     room.status = 'ready';
     startTurnTimer(room);
