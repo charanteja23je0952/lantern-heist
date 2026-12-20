@@ -2,7 +2,7 @@
   "configVersion": "3.1.0",
   "roundNumber": 1,
   "turn": 5,
-  "maxTurns": 30,
+  "maxTurns": 40,
   "phase": "active",
   "deadlineMs": 1767225608000,
   "role": "thief",

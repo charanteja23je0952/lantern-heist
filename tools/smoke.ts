@@ -22,7 +22,7 @@ import {
 
 const MATCHES = 200;
 const BOT_IDS = ['camper', 'rusher', 'responder', 'decoyBluffer'] as const;
-const MAX_SUBMITS_PER_MATCH = 200; // 3 rounds x 30 turns max, plus slack
+const MAX_SUBMITS_PER_MATCH = 200; // 3 rounds x 40 turns max, plus slack
 
 /** Fields that must never appear in a Guard view (V3, AL8). */
 const FORBIDDEN_IN_GUARD_VIEW = [

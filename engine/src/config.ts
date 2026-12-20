@@ -5,7 +5,7 @@
  * Change one constant at a time and bump CONFIG_VERSION on every change.
  */
 
-export const CONFIG_VERSION = '3.2.0';
+export const CONFIG_VERSION = '3.2.1';
 
 export const DEFAULT_CONFIG = {
   version: CONFIG_VERSION,
@@ -16,7 +16,7 @@ export const DEFAULT_CONFIG = {
   centre: 7,
 
   // Round & match timing
-  maxTurns: 30, // the Guard wins on timeout (R1)
+  maxTurns: 40, // the Guard wins on timeout (R1)
   turnSeconds: 8,
   revealMs: 1500, // pause after each resolution, no inputs (T3)
   roundsPerMatch: 2,

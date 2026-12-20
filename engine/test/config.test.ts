@@ -13,7 +13,7 @@ test('defaults match Rules Spec v3.2 section 3', () => {
   assert.equal(c.version, CONFIG_VERSION);
   assert.equal(c.gridSize, 15);
   assert.equal(c.centre, 7);
-  assert.equal(c.maxTurns, 30);
+  assert.equal(c.maxTurns, 40);
   assert.equal(c.turnSeconds, 8);
   assert.equal(c.revealMs, 1500);
   assert.equal(c.roundsPerMatch, 2);
