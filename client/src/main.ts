@@ -3,7 +3,9 @@ import type { Role } from '@lantern-heist/engine';
 import { BOTS } from './botInfo';
 import { createLocal } from './net/localSession';
 import type { GameSession } from './net/session';
+import { serverUrl, WsSession } from './net/wsSession';
 import { mountGame } from './screens/game';
+import { mountFriendRoomMenu, mountJoinRoom, mountWaitingRoom } from './screens/friendRooms';
 import { mountHome } from './screens/home';
 import { mountHowTo } from './screens/howto';
 import { mountMatchResult } from './screens/matchResult';
@@ -20,6 +22,7 @@ interface Setup {
 }
 
 let session: GameSession | null = null;
+let roomSession: WsSession | null = null;
 let setup: Setup = { role: 'thief', botId: 'responder', demo: false };
 let stopScreen: () => void = () => undefined;
 let autoTimer = 0;
@@ -76,6 +79,8 @@ function swap(): HTMLElement {
 function endSession(): void {
   session?.close();
   session = null;
+  roomSession?.close();
+  roomSession = null;
 }
 
 function showHome(): void {
@@ -87,8 +92,59 @@ function showHome(): void {
       const bot = BOTS[Math.floor(Math.random() * BOTS.length)];
       startMatch({ role: Math.random() < 0.5 ? 'thief' : 'guard', botId: bot ? bot.id : 'responder', demo: true });
     },
+    playWithFriend: showFriendRoomMenu,
     help: openHelp,
   });
+}
+
+function showFriendRoomMenu(): void {
+  const root = swap();
+  stopScreen = mountFriendRoomMenu(root, {
+    onBack: showHome,
+    onCreate: showCreateRoom,
+    onJoin: showJoinRoom,
+  });
+}
+
+function showCreateRoom(): void {
+  roomSession?.close();
+  const url = serverUrl();
+  roomSession = url ? new WsSession(url, { type: 'create_room' }) : null;
+  showWaitingRoom(url ? undefined : 'Room server is not configured.');
+}
+
+function showJoinRoom(): void {
+  const root = swap();
+  stopScreen = mountJoinRoom(root, {
+    onBack: showFriendRoomMenu,
+    onJoined: (joined) => {
+      roomSession = joined;
+      showWaitingRoom();
+    },
+  });
+}
+
+function showWaitingRoom(initialError?: string): void {
+  const root = swap();
+  stopScreen = mountWaitingRoom(root, {
+    session: roomSession,
+    initialError,
+    onRetry: showCreateRoom,
+    onLeave: leaveRoom,
+    onMatchStarted: () => {
+      const online = roomSession;
+      if (!online || !online.getView()) return;
+      session = online;
+      setup = { role: 'thief', botId: 'responder', demo: false };
+      showGame();
+    },
+  });
+}
+
+function leaveRoom(): void {
+  roomSession?.close();
+  roomSession = null;
+  showFriendRoomMenu();
 }
 
 function startMatch(next: Setup): void {
@@ -127,7 +183,13 @@ function showRound(): void {
   const s = session;
   if (!s) return showHome();
   const root = swap();
-  stopScreen = mountRoundResult(root, { session: s, onNext: nextOrMatch, onHome: showHome });
+  stopScreen = mountRoundResult(root, {
+    session: s,
+    // Local/demo advance synchronously inside the screen; online waits for the server's next-round view.
+    onNextRound: showGame,
+    onMatchResult: showMatch,
+    onHome: showHome,
+  });
   // Demo mode moves on by itself after the replay has had time to play.
   if (setup.demo) autoTimer = window.setTimeout(nextOrMatch, 7000);
 }
@@ -145,6 +207,8 @@ function showMatch(): void {
         startMatch({ role: Math.random() < 0.5 ? 'thief' : 'guard', botId: bot ? bot.id : setup.botId, demo: true });
       } else startMatch(setup);
     },
+    // Online rematch: the same WsSession now holds the fresh match's first view.
+    onNewMatch: showGame,
     onHome: showHome,
   });
 }

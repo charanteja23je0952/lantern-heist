@@ -1,0 +1,46 @@
+# VCS / CI
+.git
+.github
+.gitignore
+
+# Dependencies (installed fresh inside the image)
+node_modules
+**/node_modules
+
+# Build output (rebuilt inside the image)
+**/dist
+**/dist-test
+client/dist
+
+# Tests, fixtures not needed at runtime are fine to exclude anyway
+**/test
+fixtures
+
+# Local env / secrets — never bake into the image
+.env
+.env.*
+*.local
+
+# Logs and temp files
+*.log
+*.tsbuildinfo
+.tmp
+tmp
+
+# Docs and dev-only files
+README.md
+docs
+infra
+amplify.yml
+render.yaml
+Dockerfile
+.dockerignore
+tools/src
+tools/test
+tools/tsconfig.json
+client/src
+client/test
+client/tsconfig.json
+client/index.html
+client/public
+client/vite.config.ts

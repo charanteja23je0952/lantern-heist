@@ -22,8 +22,35 @@ Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `
 A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
 
 ## Sessions
-- **Vs-bot (shipped):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
-- **Online WebSocket (design only — not shipped):** send `{type:'lock', turn, action}` only when the player presses Lock In. The server would answer with `{type:'view', view}`. No WebSocket server or online room client was implemented for this submission.
+- **Vs-bot (shipped on `main`):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
+- **Online WebSocket (in progress on branch `a/online-rooms`):** Source of truth is `ClientMessage`, `ServerMessage`, and `RoomPhase` in `engine/src/types.ts`.
+
+### Online WebSocket protocol (`a/online-rooms`)
+
+Client → Server (`ClientMessage`):
+- `{ type: 'join', room, sessionToken? }` — joins `room` (normalized uppercase room code). Creates the room if absent; rejects a 3rd distinct player with `error`. Rejoins the existing seat when `sessionToken` matches.
+- `{ type: 'lock', turn, action }` — sent only when the player presses Lock In. Stale or duplicate `turn` messages are ignored.
+- `{ type: 'next_round' }` — requests advancing to the next round once `phase === 'finished'` and the match is not finished. Both players must vote; the round starts when the second vote arrives. Rejected or stale requests get an `error` reply.
+- `{ type: 'rematch' }` — requests another match once the current match is `finished`. Both players must vote; the server starts a fresh match in the same room when the second vote arrives. Rejected or stale requests get an `error` reply.
+- `{ type: 'leave' }` — cleanly leaves the room.
+
+Server → Client (`ServerMessage`):
+- `{ type: 'joined', room, playerId, sessionToken }` — confirms seat assignment and issues the private reconnect token.
+- `{ type: 'room_status', room, status, turnDeadlineMs?, graceRemainingMs?, nextRoundVotes, rematchVotes }` — `status` is `'waiting_for_opponent' | 'waiting_for_players' | 'ready_to_start' | 'starting' | 'ready' | 'paused' | 'closed'`. `nextRoundVotes` lists the seats that voted to advance past a finished round; `rematchVotes` lists the seats that voted for a new match (meaningful once `status` is `'closed'`). A `'closed'` room still accepts reconnects from its existing seats via `sessionToken`, but rejects new joins. Never exposes whether the opponent has locked in.
+- `{ type: 'view', view }` — sanitised player-specific `View` from `viewFor(state, role)` only.
+- `{ type: 'match', match }` — updated `MatchState` when a round/match changes.
+- `{ type: 'replay', replay }` — sent only after `phase === 'finished'`.
+- `{ type: 'error', message }` — validation, capacity, or state error.
+
+Security rule remains unchanged: `GameState`, `AlarmState`, `TurnRecord`, and `ReplayPayload` never cross the wire before the round ends.
+
+Disconnect & AFK (T5, T7, T8): if a socket drops during an active round the turn clock pauses and the room reports `paused` with `graceRemainingMs`. Reconnecting with the same `sessionToken` cancels the grace and resumes the clock with its remaining time. Grace is capped at `graceSeconds` per disconnect and `graceTotalSeconds` per round; expiry (or `afkLimit` consecutive turn timeouts) ends the round as a `forfeit` — the match closes immediately per R7 and both clients receive `match` + `replay`. Locks sent while `paused` still count toward the current turn. The same grace/pause applies if a turn resolves while a player is disconnected: the paused remainder is discarded and the next turn gets a fresh clock.
+
+### Security notes
+
+- `match` messages carry `MatchState` with `seed` blanked (`publicMatch`): the seed regenerates the full map, including fog-of-war-hidden tiles, so it never crosses the wire. `matchId` uses a per-room counter (`room-<CODE>-match-<n>`), not the seed.
+- Room create/join attempts are limited per connection (10) and per client IP (30/minute). Reconnect tokens are per-seat secrets sent only to their owner; a replaced socket is closed and can no longer act.
+- **Deployment requirement:** set `ALLOWED_ORIGINS` (comma-separated client origins, e.g. the deployed client URL) when running with `NODE_ENV=production`. With no allowlist the server accepts any origin in development but rejects all WebSocket upgrades in production.
 
 ## Open questions for the contract session
 1. Do you need anything else in `events` for animation? (Add it now, not later.)

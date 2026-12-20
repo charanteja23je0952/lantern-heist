@@ -1,4 +1,7 @@
 version: 1
+# NOTE: set VITE_WS_URL in the Amplify console (App settings -> Environment
+# variables) to the production WebSocket endpoint, e.g. wss://lantern-heist-server.onrender.com
+# It is inlined into the client bundle at build time. See infra/DEPLOYMENT.md.
 frontend:
   phases:
     preBuild:

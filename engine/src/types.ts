@@ -350,15 +350,87 @@ export interface LockMessage {
   readonly action: Action;
 }
 
+export type RoomErrorCode =
+  | 'invalid_request'
+  | 'invalid_room_code'
+  | 'room_not_found'
+  | 'room_expired'
+  | 'room_closed'
+  | 'room_full'
+  | 'invalid_reconnect_token'
+  | 'already_joined'
+  | 'room_code_unavailable'
+  | 'rate_limited'
+  | 'not_host'
+  | 'room_not_ready'
+  | 'match_already_started'
+  | 'action_rejected';
+
+export type RoomPhase =
+  | 'waiting_for_opponent'
+  | 'waiting_for_players'
+  | 'ready_to_start'
+  | 'starting'
+  | 'ready'
+  | 'paused'
+  | 'closed';
+
+export interface RoomPlayerStatus {
+  readonly playerId: PlayerId;
+  readonly isHost: boolean;
+  readonly connected: boolean;
+  readonly ready: boolean;
+}
+
 export type ClientMessage =
+  | { readonly type: 'create_room' }
   | { readonly type: 'join'; readonly room: string; readonly sessionToken?: string }
-  | LockMessage;
+  | { readonly type: 'set_ready'; readonly ready: boolean }
+  | { readonly type: 'start_match' }
+  | LockMessage
+  | { readonly type: 'next_round' }
+  | { readonly type: 'rematch' }
+  | { readonly type: 'leave' };
 
 export type ServerMessage =
+  | {
+      readonly type: 'room_created';
+      readonly room: string;
+      readonly playerId: PlayerId;
+      readonly isHost: true;
+      readonly sessionToken: string;
+    }
+  | {
+      readonly type: 'room_joined';
+      readonly room: string;
+      readonly playerId: PlayerId;
+      readonly isHost: false;
+      readonly sessionToken: string;
+    }
+  | {
+      readonly type: 'room_reconnected';
+      readonly room: string;
+      readonly playerId: PlayerId;
+      readonly isHost: boolean;
+      readonly sessionToken: string;
+    }
+  | {
+      readonly type: 'room_status';
+      readonly room: string;
+      readonly status: RoomPhase;
+      readonly hostPlayerId: PlayerId;
+      readonly players: readonly RoomPlayerStatus[];
+      readonly turnDeadlineMs?: number;
+      readonly graceRemainingMs?: number;
+      /** Seats that voted to advance past the finished round. Empty unless a round end is awaiting votes. */
+      readonly nextRoundVotes: readonly PlayerId[];
+      /** Seats that voted to play another match. Only meaningful once the match is finished. */
+      readonly rematchVotes: readonly PlayerId[];
+    }
   | { readonly type: 'view'; readonly view: View }
   | { readonly type: 'match'; readonly match: MatchState }
   | { readonly type: 'replay'; readonly replay: ReplayPayload }
-  | { readonly type: 'error'; readonly message: string };
+  | { readonly type: 'error'; readonly code: RoomErrorCode; readonly message: string };
 
 // ---------------------------------------------------------------------------
 // Vs-bot browser mode contract (client/src/net/localSession.ts)

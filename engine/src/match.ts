@@ -17,6 +17,8 @@ export interface CreateRoundOptions {
 export interface CreateMatchOptions {
   readonly seed: string;
   readonly matchId?: string;
+  /** Overrides the seeded coin flip (used to alternate starting roles on rematch). */
+  readonly firstThiefId?: PlayerId;
 }
 
 const MAX_LAYOUT_RETRIES = 64;
@@ -123,7 +125,8 @@ export function createRound(options: CreateRoundOptions): GameState {
 
 /** Creates a new two-round match with a seeded coin flip for Round 1 roles (R2). */
 export function createMatch(options: CreateMatchOptions): MatchState {
-  const firstThiefId: PlayerId = createRng(options.seed).fork('first-thief').chance(0.5) ? 'p1' : 'p2';
+  const firstThiefId: PlayerId =
+    options.firstThiefId ?? (createRng(options.seed).fork('first-thief').chance(0.5) ? 'p1' : 'p2');
   return {
     matchId: options.matchId ?? `match-${options.seed}`,
     seed: options.seed,
