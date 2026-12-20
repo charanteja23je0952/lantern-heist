@@ -350,11 +350,23 @@ export interface LockMessage {
   readonly action: Action;
 }
 
+export type RoomPhase = 'waiting_for_opponent' | 'ready' | 'paused' | 'closed';
+
 export type ClientMessage =
   | { readonly type: 'join'; readonly room: string; readonly sessionToken?: string }
-  | LockMessage;
+  | LockMessage
+  | { readonly type: 'next_round' }
+  | { readonly type: 'leave' };
 
 export type ServerMessage =
+  | { readonly type: 'joined'; readonly room: string; readonly playerId: PlayerId; readonly sessionToken: string }
+  | {
+      readonly type: 'room_status';
+      readonly room: string;
+      readonly status: RoomPhase;
+      readonly turnDeadlineMs?: number;
+      readonly graceRemainingMs?: number;
+    }
   | { readonly type: 'view'; readonly view: View }
   | { readonly type: 'match'; readonly match: MatchState }
   | { readonly type: 'replay'; readonly replay: ReplayPayload }

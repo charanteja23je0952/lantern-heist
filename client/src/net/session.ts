@@ -9,7 +9,7 @@ export interface GameSession {
   getReplay(): ReplayPayload | null;
   /** Lock In. Online sends it to the server. Local resolves the turn at once. */
   lock(action: Action): void;
-  /** Local: start the next round. Online: the server starts it, so this does nothing. */
+  /** Local: start the next round. Online: vote to advance once both players are ready. */
   nextRound(): void;
   /** Called whenever a new view, match state or replay arrives. Returns an unsubscribe function. */
   onUpdate(cb: () => void): () => void;

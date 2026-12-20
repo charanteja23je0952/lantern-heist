@@ -58,7 +58,13 @@ export class WsSession implements GameSession {
       } catch {
         return;
       }
-      if (msg.type === 'view') this.view = msg.view;
+      if (msg.type === 'joined') {
+        try {
+          sessionStorage.setItem(TOKEN_KEY, msg.sessionToken);
+        } catch {
+          // Reconnect remains best-effort when session storage is unavailable.
+        }
+      } else if (msg.type === 'view') this.view = msg.view;
       else if (msg.type === 'match') this.match = msg.match;
       else if (msg.type === 'replay') this.replay = msg.replay;
       this.emit();
@@ -89,7 +95,9 @@ export class WsSession implements GameSession {
     this.ws.send(JSON.stringify(msg));
   }
   nextRound(): void {
-    /* the server starts the next round */
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const msg: ClientMessage = { type: 'next_round' };
+    this.ws.send(JSON.stringify(msg));
   }
   onUpdate(cb: () => void): () => void {
     this.listeners.add(cb);
