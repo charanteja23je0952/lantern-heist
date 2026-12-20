@@ -1,0 +1,21 @@
+# Render blueprint for the Lantern Heist WebSocket server.
+# Deploy: Render dashboard -> New -> Blueprint -> point at this repo.
+# IMPORTANT: keep the instance count at 1 — rooms live in memory.
+services:
+  - type: web
+    name: lantern-heist-server
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npx tsc -b engine bots server
+    startCommand: node server/dist/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Comma-separated allowed client origins, e.g. https://main.xxxx.amplifyapp.com
+      # Set the real value in the Render dashboard (sync:false = prompted at deploy).
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # PORT is injected by Render automatically; the server reads process.env.PORT.

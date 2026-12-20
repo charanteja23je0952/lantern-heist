@@ -289,5 +289,18 @@ if (isMain) {
   const allowedOrigins = parseAllowedOrigins(process.env['ALLOWED_ORIGINS']);
   createLanternServer({ port, ...(allowedOrigins ? { allowedOrigins } : {}) }).then((handle) => {
     console.log(`Lantern Heist WS server listening on :${handle.port} (config v${DEFAULT_CONFIG.version})`);
+
+    let shuttingDown = false;
+    const shutdown = (signal: string): void => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`Received ${signal}; closing rooms and sockets`);
+      // Force-exit if connections do not drain in time.
+      const force = setTimeout(() => process.exit(1), 10_000);
+      force.unref();
+      void handle.close().then(() => process.exit(0));
+    };
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
   });
 }
