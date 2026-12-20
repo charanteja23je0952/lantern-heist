@@ -61,6 +61,7 @@ export class WsSession implements GameSession {
   private match: MatchState | null = null;
   private replay: ReplayPayload | null = null;
   private nextRoundVotes: readonly PlayerId[] = [];
+  private rematchVotes: readonly PlayerId[] = [];
   private listeners = new Set<() => void>();
   private connected = false;
   private closed = false;
@@ -143,6 +144,7 @@ export class WsSession implements GameSession {
           this.turnDeadlineMs = message.turnDeadlineMs ?? null;
           this.graceRemainingMs = message.graceRemainingMs ?? null;
           this.nextRoundVotes = message.nextRoundVotes ?? [];
+          this.rematchVotes = message.rematchVotes ?? [];
           this.error = null;
           if (this.readyPending !== null) {
             const ownStatus = this.players.find((player) => player.playerId === this.playerId);
@@ -240,6 +242,17 @@ export class WsSession implements GameSession {
   }
   getNextRoundVotes(): readonly PlayerId[] {
     return this.nextRoundVotes;
+  }
+  rematch(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const message: ClientMessage = { type: 'rematch' };
+    this.ws.send(JSON.stringify(message));
+  }
+  getRematchVotes(): readonly PlayerId[] {
+    return this.rematchVotes;
+  }
+  getRoomPlayers(): readonly RoomPlayerStatus[] {
+    return this.players;
   }
   setReady(ready: boolean): void {
     if (!this.playerId || this.readyPending !== null || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;

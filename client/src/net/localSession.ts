@@ -46,6 +46,15 @@ class LocalGameSession implements GameSession {
   getNextRoundVotes(): null {
     return null;
   }
+  rematch(): void {
+    // Local Play Again recreates the whole session in main.ts; nothing to send here.
+  }
+  getRematchVotes(): null {
+    return null;
+  }
+  getRoomPlayers(): null {
+    return null;
+  }
   onUpdate(cb: () => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);

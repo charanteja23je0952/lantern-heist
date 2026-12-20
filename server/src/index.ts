@@ -7,7 +7,9 @@ import {
   broadcastRoomStatus,
   onSeatDisconnected,
   onSeatReconnected,
+  publicMatch,
   requestNextRound,
+  requestRematch,
   sendViewToPlayer,
   startMatchInRoom,
   submitLock,
@@ -37,6 +39,9 @@ const DEFAULT_MAX_IDLE_MS = 15 * 60 * 1000;
 const DEFAULT_REAP_INTERVAL_MS = 60 * 1000;
 const MAX_ROOM_ATTEMPTS_PER_CONNECTION = 10;
 const MAX_INVALID_MESSAGES_PER_CONNECTION = 5;
+/** Room create/join attempts allowed per client IP per minute (across all connections). */
+const MAX_ROOM_ATTEMPTS_PER_IP = 30;
+const ROOM_ATTEMPT_WINDOW_MS = 60_000;
 
 function sendRoomError(ws: WebSocket, code: RoomErrorCode, message: string): void {
   sendMessage(ws, { type: 'error', code, message });
@@ -72,25 +77,37 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
     server,
     maxPayload: 16 * 1024,
     verifyClient: (info, done) => {
-      if (!allowedOrigins || allowedOrigins.length === 0) {
-        done(true);
+      if (allowedOrigins && allowedOrigins.length > 0) {
+        const origin = info.origin;
+        if (origin && allowedOrigins.includes(origin)) {
+          done(true);
+        } else {
+          done(false, 403, 'Origin not allowed');
+        }
         return;
       }
-      const origin = info.origin;
-      if (origin && allowedOrigins.includes(origin)) {
-        done(true);
-      } else {
+      // Production must configure ALLOWED_ORIGINS explicitly; arbitrary origins
+      // are only tolerated for local development.
+      if (process.env['NODE_ENV'] === 'production') {
         done(false, 403, 'Origin not allowed');
+        return;
       }
+      done(true);
     },
   });
 
+  const ipRoomAttempts = new Map<string, { count: number; resetAt: number }>();
+
   const reaper = setInterval(() => {
     rooms.reapIdle(Date.now(), maxIdleMs);
+    const now = Date.now();
+    for (const [ip, rec] of ipRoomAttempts) {
+      if (rec.resetAt <= now) ipRoomAttempts.delete(ip);
+    }
   }, reapIntervalMs);
   reaper.unref();
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
     let roomAttempts = 0;
     let invalidMessages = 0;
     ws.on('message', (data) => {
@@ -104,6 +121,20 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
       }
 
       if (msg.type === 'create_room' || msg.type === 'join') {
+        const ip = req.socket.remoteAddress ?? 'unknown';
+        const now = Date.now();
+        let rec = ipRoomAttempts.get(ip);
+        if (!rec || rec.resetAt <= now) {
+          rec = { count: 0, resetAt: now + ROOM_ATTEMPT_WINDOW_MS };
+          ipRoomAttempts.set(ip, rec);
+        }
+        rec.count += 1;
+        if (rec.count > MAX_ROOM_ATTEMPTS_PER_IP) {
+          sendRoomError(ws, 'rate_limited', 'Too many room attempts. Try again later.');
+          ws.close(1008, 'Too many room attempts');
+          return;
+        }
+
         roomAttempts++;
         if (roomAttempts > MAX_ROOM_ATTEMPTS_PER_CONNECTION) {
           sendRoomError(ws, 'rate_limited', 'Too many room attempts on this connection.');
@@ -139,7 +170,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
             sessionToken: seat.sessionToken,
           });
           if (room.match) {
-            sendMessage(ws, { type: 'match', match: room.match });
+            sendMessage(ws, { type: 'match', match: publicMatch(room.match) });
           }
           if (room.round) {
             sendViewToPlayer(room, seat.playerId);
@@ -194,6 +225,12 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
 
       if (msg.type === 'next_round') {
         const error = requestNextRound(room, seat.playerId);
+        if (error) sendRoomError(ws, error.code, error.message);
+        return;
+      }
+
+      if (msg.type === 'rematch') {
+        const error = requestRematch(room, seat.playerId);
         if (error) sendRoomError(ws, error.code, error.message);
         return;
       }

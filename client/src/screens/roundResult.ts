@@ -76,6 +76,13 @@ export function mountRoundResult(root: HTMLElement, deps: RoundResultDeps): () =
   const nextBtn = $<HTMLButtonElement>(root, '#next');
   const voteStatus = $(root, '#voteStatus');
 
+  function opponentConnected(): boolean {
+    const players = session.getRoomPlayers();
+    if (!players) return true;
+    const opp = players.find((p) => p.playerId !== selfId);
+    return opp?.connected ?? false;
+  }
+
   function refreshChrome(): void {
     const matchDone = session.getMatch()?.status === 'finished';
     nextBtn.innerHTML = matchDone
@@ -86,15 +93,18 @@ export function mountRoundResult(root: HTMLElement, deps: RoundResultDeps): () =
     nextBtn.disabled = voteSent;
 
     const votes = session.getNextRoundVotes();
-    if (online && (voteSent || voteError) && !matchDone) {
+    const gone = online && !opponentConnected();
+    if (online && (voteSent || voteError || gone) && !matchDone) {
       voteStatus.classList.remove('hidden');
       if (voteError) {
         voteStatus.textContent = voteError;
+      } else if (!voteSent) {
+        voteStatus.textContent = 'Opponent disconnected — they can rejoin to continue.';
       } else {
         const oppVoted = votes?.includes(selfId === 'p1' ? 'p2' : 'p1') ?? false;
         voteStatus.textContent = oppVoted
           ? 'Opponent voted — starting the next round…'
-          : 'You voted. Waiting for your opponent…';
+          : `You voted. Waiting for your opponent…${gone ? ' (disconnected — they can rejoin)' : ''}`;
       }
     } else {
       voteStatus.classList.add('hidden');

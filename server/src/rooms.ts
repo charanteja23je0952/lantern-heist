@@ -44,6 +44,11 @@ export interface RoomState {
   turnTimer: ReturnType<typeof setTimeout> | null;
   revealTimer: ReturnType<typeof setTimeout> | null;
   nextRoundVotes: Set<PlayerId>;
+  /** Seats that agreed to play another match once the current one is finished. */
+  rematchVotes: Set<PlayerId>;
+  /** Matches started in this room; keeps rematch seeds and matchIds unique. */
+  matchCount: number;
+  readonly seedFactory: () => string;
   lastActivityMs: number;
 }
 
@@ -179,6 +184,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'next_round':
       return { type: 'next_round' };
+    case 'rematch':
+      return { type: 'rematch' };
     case 'leave':
       return { type: 'leave' };
     default:
@@ -304,10 +311,8 @@ export class RoomManager {
       return { kind: 'error', code: 'room_not_found', message: 'No room exists with that invitation code.' };
     }
 
-    if (room.status === 'closed') {
-      return { kind: 'error', code: 'room_closed', message: 'This room is closed.' };
-    }
-
+    // A finished ('closed') room still accepts reconnects from its existing seats so
+    // they can agree on a rematch; brand-new joins are rejected below.
     if (sessionToken !== undefined) {
       const tokenRef = this.tokenToSeat.get(sessionToken);
       if (!tokenRef || tokenRef.room !== code) {
@@ -332,6 +337,10 @@ export class RoomManager {
       room.lastActivityMs = Date.now();
       updateLobbyStatus(room);
       return { kind: 'reconnected', room, seat: existing };
+    }
+
+    if (room.status === 'closed') {
+      return { kind: 'error', code: 'room_closed', message: 'This room is closed.' };
     }
 
     if (room.seats.p2) {
@@ -363,6 +372,9 @@ export class RoomManager {
       turnTimer: null,
       revealTimer: null,
       nextRoundVotes: new Set(),
+      rematchVotes: new Set(),
+      matchCount: 0,
+      seedFactory: this.seedFactory,
       lastActivityMs: Date.now(),
     };
   }

@@ -389,6 +389,7 @@ export type ClientMessage =
   | { readonly type: 'start_match' }
   | LockMessage
   | { readonly type: 'next_round' }
+  | { readonly type: 'rematch' }
   | { readonly type: 'leave' };
 
 export type ServerMessage =
@@ -423,6 +424,8 @@ export type ServerMessage =
       readonly graceRemainingMs?: number;
       /** Seats that voted to advance past the finished round. Empty unless a round end is awaiting votes. */
       readonly nextRoundVotes: readonly PlayerId[];
+      /** Seats that voted to play another match. Only meaningful once the match is finished. */
+      readonly rematchVotes: readonly PlayerId[];
     }
   | { readonly type: 'view'; readonly view: View }
   | { readonly type: 'match'; readonly match: MatchState }

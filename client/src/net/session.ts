@@ -1,4 +1,4 @@
-import type { Action, MatchState, PlayerId, ReplayPayload, RoomPhase, View } from '@lantern-heist/engine';
+import type { Action, MatchState, PlayerId, ReplayPayload, RoomPhase, RoomPlayerStatus, View } from '@lantern-heist/engine';
 
 /** One interface for vs-bot, demo and online play, so the screens do not care which it is. */
 export interface GameSession {
@@ -13,6 +13,12 @@ export interface GameSession {
   nextRound(): void;
   /** Online: seats that voted to advance past the finished round; empty array when nobody has voted. Null for local sessions. */
   getNextRoundVotes(): readonly PlayerId[] | null;
+  /** Online: vote to play another match once the current one is finished. Local sessions restart via onAgain instead. */
+  rematch(): void;
+  /** Online: seats that voted for a rematch; empty array when nobody has voted. Null for local sessions. */
+  getRematchVotes(): readonly PlayerId[] | null;
+  /** Online: room seat statuses (connectivity for the rematch screen). Null for local sessions. */
+  getRoomPlayers(): readonly RoomPlayerStatus[] | null;
   /** Called whenever a new view, match state or replay arrives. Returns an unsubscribe function. */
   onUpdate(cb: () => void): () => void;
   /** Online only: connection state for the "reconnecting" notice. */

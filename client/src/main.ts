@@ -207,6 +207,8 @@ function showMatch(): void {
         startMatch({ role: Math.random() < 0.5 ? 'thief' : 'guard', botId: bot ? bot.id : setup.botId, demo: true });
       } else startMatch(setup);
     },
+    // Online rematch: the same WsSession now holds the fresh match's first view.
+    onNewMatch: showGame,
     onHome: showHome,
   });
 }

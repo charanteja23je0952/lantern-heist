@@ -3,12 +3,14 @@ import {
   createMatch,
   createRound,
   nextRoundSeed,
+  otherPlayer,
   recordRoundResult,
   resolveTurn,
   rolesForRound,
   viewFor,
   type Action,
   type GameState,
+  type MatchState,
   type PlayerId,
   type ReplayPayload,
   type Role,
@@ -50,6 +52,14 @@ export function broadcast(room: RoomState, message: ServerMessage): void {
   sendMessage(room.seats.p2?.ws, message);
 }
 
+/**
+ * MatchState as it may cross the wire. The seed deterministically regenerates the
+ * full map — including tiles hidden by fog of war — so it stays server-side only.
+ */
+export function publicMatch(match: MatchState): MatchState {
+  return { ...match, seed: '' };
+}
+
 function earliestGraceRemainingMs(room: RoomState): number | null {
   const now = Date.now();
   let earliest: number | null = null;
@@ -80,6 +90,7 @@ export function roomStatusMessage(room: RoomState): ServerMessage {
     ...(room.turnDeadlineMs !== null ? { turnDeadlineMs: room.turnDeadlineMs } : {}),
     ...(graceRemainingMs !== null ? { graceRemainingMs } : {}),
     nextRoundVotes: [...room.nextRoundVotes],
+    rematchVotes: [...room.rematchVotes],
   };
 }
 
@@ -142,7 +153,8 @@ export function startMatchInRoom(room: RoomState, playerId: PlayerId): RoomOpera
   }
 
   room.status = 'starting';
-  const match = createMatch({ seed: room.seed, matchId: `room-${room.room}-${room.seed}` });
+  room.matchCount = 1;
+  const match = createMatch({ seed: room.seed, matchId: `room-${room.room}-match-${room.matchCount}` });
   const roles = rolesForRound(match, 1);
   const round = createRound({
     seed: nextRoundSeed(match, 1),
@@ -156,11 +168,12 @@ export function startMatchInRoom(room: RoomState, playerId: PlayerId): RoomOpera
   room.round = round;
   room.pendingActions = {};
   room.nextRoundVotes.clear();
+  room.rematchVotes.clear();
   room.status = 'ready';
   room.lastActivityMs = Date.now();
   resetSeatProgress(room);
 
-  broadcast(room, { type: 'match', match });
+  broadcast(room, { type: 'match', match: publicMatch(match) });
   sendViewsToAll(room);
   pauseForDisconnectedSeats(room);
   return null;
@@ -186,6 +199,9 @@ export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
 
   const next = resolveTurn(round, thiefAction, guardAction, room.config);
   room.round = next;
+  // The paused remainder belonged to the turn that just resolved; the next turn
+  // gets a fresh clock when the room resumes.
+  room.pausedTurnRemainingMs = null;
   sendViewsToAll(room);
 
   if (next.phase === 'finished' && next.result && room.match) {
@@ -193,7 +209,7 @@ export function resolveCurrentTurn(room: RoomState, fromTimer: boolean): void {
     if (room.match.status === 'finished') {
       room.status = 'closed';
     }
-    broadcast(room, { type: 'match', match: room.match });
+    broadcast(room, { type: 'match', match: publicMatch(room.match) });
     const replay = buildReplay(next);
     if (replay) {
       broadcast(room, { type: 'replay', replay });
@@ -276,10 +292,69 @@ export function requestNextRound(room: RoomState, playerId: PlayerId): RoomOpera
   room.status = 'ready';
   resetSeatProgress(room);
 
-  broadcast(room, { type: 'match', match });
+  broadcast(room, { type: 'match', match: publicMatch(match) });
   sendViewsToAll(room);
   pauseForDisconnectedSeats(room);
   return null;
+}
+
+/**
+ * Records one player's wish to play another match. Once both seats have voted,
+ * starts a fresh match in the same room: new seed, alternating starting roles,
+ * and every piece of round/match state reset.
+ */
+export function requestRematch(room: RoomState, playerId: PlayerId): RoomOperationError | null {
+  const match = room.match;
+  if (!match || match.status !== 'finished' || room.status !== 'closed') {
+    return { kind: 'error', code: 'action_rejected', message: 'A rematch is only available after the match ends.' };
+  }
+
+  room.rematchVotes.add(playerId);
+  room.lastActivityMs = Date.now();
+
+  if (room.rematchVotes.size < 2) {
+    broadcastRoomStatus(room);
+    return null;
+  }
+
+  startRematch(room);
+  return null;
+}
+
+function startRematch(room: RoomState): void {
+  const previous = room.match;
+  if (!previous) return;
+  room.matchCount += 1;
+  const seed = `${room.seedFactory()}/match-${room.matchCount}`;
+  const match = createMatch({
+    seed,
+    matchId: `room-${room.room}-match-${room.matchCount}`,
+    // Alternate who starts as Thief compared with the previous match.
+    firstThiefId: otherPlayer(previous.firstThiefId),
+  });
+  const roles = rolesForRound(match, 1);
+  const round = createRound({
+    seed: nextRoundSeed(match, 1),
+    roundNumber: 1,
+    config: room.config,
+    thiefId: roles.thiefId,
+    guardId: roles.guardId,
+  });
+
+  clearRoomTimers(room);
+  clearGraceTimers(room);
+  room.match = match;
+  room.round = round;
+  room.pendingActions = {};
+  room.nextRoundVotes.clear();
+  room.rematchVotes.clear();
+  room.status = 'ready';
+  room.lastActivityMs = Date.now();
+  resetSeatProgress(room);
+
+  broadcast(room, { type: 'match', match: publicMatch(match) });
+  sendViewsToAll(room);
+  pauseForDisconnectedSeats(room);
 }
 
 /** Starts grace for any seat that is already disconnected; otherwise starts the turn clock. */
@@ -338,7 +413,7 @@ export function forfeitPlayer(room: RoomState, playerId: PlayerId): void {
 
   sendViewsToAll(room);
   if (room.match) {
-    broadcast(room, { type: 'match', match: room.match });
+    broadcast(room, { type: 'match', match: publicMatch(room.match) });
   }
   const replay = buildReplay(finished);
   if (replay) {
