@@ -42,6 +42,10 @@ const MAX_INVALID_MESSAGES_PER_CONNECTION = 5;
 /** Room create/join attempts allowed per client IP per minute (across all connections). */
 const MAX_ROOM_ATTEMPTS_PER_IP = 30;
 const ROOM_ATTEMPT_WINDOW_MS = 60_000;
+/** WebSocket ping interval; a socket that misses one pong is terminated. */
+const HEARTBEAT_INTERVAL_MS = 25_000;
+
+type HeartbeatSocket = WebSocket & { lanternIsAlive?: boolean };
 
 function sendRoomError(ws: WebSocket, code: RoomErrorCode, message: string): void {
   sendMessage(ws, { type: 'error', code, message });
@@ -110,6 +114,11 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
   wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
     let roomAttempts = 0;
     let invalidMessages = 0;
+    const socket = ws as HeartbeatSocket;
+    socket.lanternIsAlive = true;
+    ws.on('pong', () => {
+      socket.lanternIsAlive = true;
+    });
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
       const msg = parseClientMessage(text);
@@ -255,6 +264,21 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
     });
   });
 
+  // Heartbeat: ping every client periodically and terminate sockets that stopped
+  // answering. terminate() fires 'close', so seat detach/grace logic is unchanged.
+  const heartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      const socket = client as HeartbeatSocket;
+      if (socket.lanternIsAlive === false) {
+        socket.terminate();
+        continue;
+      }
+      socket.lanternIsAlive = false;
+      client.ping();
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref();
+
   const port = options.port ?? 8080;
   const host = options.host ?? '0.0.0.0';
 
@@ -276,6 +300,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
     rooms,
     async close() {
       clearInterval(reaper);
+      clearInterval(heartbeat);
       rooms.closeAll();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));
