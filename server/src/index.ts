@@ -193,7 +193,8 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
       }
 
       if (msg.type === 'next_round') {
-        requestNextRound(room, seat.playerId);
+        const error = requestNextRound(room, seat.playerId);
+        if (error) sendRoomError(ws, error.code, error.message);
         return;
       }
 

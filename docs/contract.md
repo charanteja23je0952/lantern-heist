@@ -30,12 +30,12 @@ A lantern turn does not move you. A decoy is only an alarm trigger, so there are
 Client → Server (`ClientMessage`):
 - `{ type: 'join', room, sessionToken? }` — joins `room` (normalized uppercase room code). Creates the room if absent; rejects a 3rd distinct player with `error`. Rejoins the existing seat when `sessionToken` matches.
 - `{ type: 'lock', turn, action }` — sent only when the player presses Lock In. Stale or duplicate `turn` messages are ignored.
-- `{ type: 'next_round' }` — requests advancing to the next round once `phase === 'finished'` and the match is not finished.
+- `{ type: 'next_round' }` — requests advancing to the next round once `phase === 'finished'` and the match is not finished. Both players must vote; the round starts when the second vote arrives. Rejected or stale requests get an `error` reply.
 - `{ type: 'leave' }` — cleanly leaves the room.
 
 Server → Client (`ServerMessage`):
 - `{ type: 'joined', room, playerId, sessionToken }` — confirms seat assignment and issues the private reconnect token.
-- `{ type: 'room_status', room, status, turnDeadlineMs?, graceRemainingMs? }` — `status` is `'waiting_for_opponent' | 'ready' | 'paused' | 'closed'`. Never exposes whether the opponent has locked in.
+- `{ type: 'room_status', room, status, turnDeadlineMs?, graceRemainingMs?, nextRoundVotes }` — `status` is `'waiting_for_opponent' | 'waiting_for_players' | 'ready_to_start' | 'starting' | 'ready' | 'paused' | 'closed'`. `nextRoundVotes` lists the seats that voted to advance past a finished round (empty otherwise). Never exposes whether the opponent has locked in.
 - `{ type: 'view', view }` — sanitised player-specific `View` from `viewFor(state, role)` only.
 - `{ type: 'match', match }` — updated `MatchState` when a round/match changes.
 - `{ type: 'replay', replay }` — sent only after `phase === 'finished'`.

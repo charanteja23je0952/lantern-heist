@@ -79,6 +79,7 @@ export function roomStatusMessage(room: RoomState): ServerMessage {
     players,
     ...(room.turnDeadlineMs !== null ? { turnDeadlineMs: room.turnDeadlineMs } : {}),
     ...(graceRemainingMs !== null ? { graceRemainingMs } : {}),
+    nextRoundVotes: [...room.nextRoundVotes],
   };
 }
 
@@ -242,15 +243,20 @@ export function submitLock(room: RoomState, playerId: PlayerId, turn: number, ac
   return true;
 }
 
-export function requestNextRound(room: RoomState, playerId: PlayerId): boolean {
+export function requestNextRound(room: RoomState, playerId: PlayerId): RoomOperationError | null {
   const match = room.match;
   const round = room.round;
-  if (!match || !round || round.phase !== 'finished' || match.status === 'finished') return false;
+  if (!match || !round || round.phase !== 'finished' || match.status === 'finished') {
+    return { kind: 'error', code: 'action_rejected', message: 'The next round is not available right now.' };
+  }
 
   room.nextRoundVotes.add(playerId);
   room.lastActivityMs = Date.now();
 
-  if (room.nextRoundVotes.size < 2) return true;
+  if (room.nextRoundVotes.size < 2) {
+    broadcastRoomStatus(room);
+    return null;
+  }
 
   const nextRoundNumber = match.currentRound;
   const roles = rolesForRound(match, nextRoundNumber);
@@ -273,7 +279,7 @@ export function requestNextRound(room: RoomState, playerId: PlayerId): boolean {
   broadcast(room, { type: 'match', match });
   sendViewsToAll(room);
   pauseForDisconnectedSeats(room);
-  return true;
+  return null;
 }
 
 /** Starts grace for any seat that is already disconnected; otherwise starts the turn clock. */

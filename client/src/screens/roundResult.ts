@@ -9,7 +9,10 @@ import type { GameSession } from '../net/session';
 
 export interface RoundResultDeps {
   session: GameSession;
-  onNext(): void;
+  /** Show the game screen. Online: only fires once the server confirms the next round. */
+  onNextRound(): void;
+  /** Show the match-result screen (the match is decided). */
+  onMatchResult(): void;
   onHome(): void;
 }
 
@@ -46,6 +49,11 @@ export function mountRoundResult(root: HTMLElement, deps: RoundResultDeps): () =
           ? `${result.turns} turns, no chest opened.`
           : 'Forfeit.';
   const nextLabel = match?.status === 'finished' ? 'See match result' : match?.status === 'sudden_death' ? 'Play sudden death' : 'Next round';
+  const selfId = view.self.id;
+  const online = session.mode === 'online';
+  let voteSent = false;
+  let voteError: string | null = null;
+  let advanced = false;
 
   root.innerHTML = `
   <div class="page screen">
@@ -59,14 +67,93 @@ export function mountRoundResult(root: HTMLElement, deps: RoundResultDeps): () =
         : '<p class="lede">Replay is not available for this round.</p>'}
     </div>
     <div class="stack">
-      <button class="cta" id="next">${nextLabel} ${icon.arrowRight(18)}</button>
+      <p class="tip hidden" id="voteStatus" role="status"></p>
+      <button class="cta" id="next"></button>
       <button class="link" id="home" style="align-self:center">Back to home</button>
     </div>
   </div>`;
 
-  won ? sfx.win() : sfx.lose();
-  $(root, '#next').addEventListener('click', deps.onNext);
+  const nextBtn = $<HTMLButtonElement>(root, '#next');
+  const voteStatus = $(root, '#voteStatus');
+
+  function refreshChrome(): void {
+    const matchDone = session.getMatch()?.status === 'finished';
+    nextBtn.innerHTML = matchDone
+      ? `See match result ${icon.arrowRight(18)}`
+      : voteSent
+        ? 'Waiting for opponent…'
+        : `${nextLabel} ${icon.arrowRight(18)}`;
+    nextBtn.disabled = voteSent;
+
+    const votes = session.getNextRoundVotes();
+    if (online && (voteSent || voteError) && !matchDone) {
+      voteStatus.classList.remove('hidden');
+      if (voteError) {
+        voteStatus.textContent = voteError;
+      } else {
+        const oppVoted = votes?.includes(selfId === 'p1' ? 'p2' : 'p1') ?? false;
+        voteStatus.textContent = oppVoted
+          ? 'Opponent voted — starting the next round…'
+          : 'You voted. Waiting for your opponent…';
+      }
+    } else {
+      voteStatus.classList.add('hidden');
+      voteStatus.textContent = '';
+    }
+  }
+
+  function advanceToGame(): void {
+    advanced = true;
+    deps.onNextRound();
+  }
+
+  function advanceToMatch(): void {
+    advanced = true;
+    deps.onMatchResult();
+  }
+
+  nextBtn.addEventListener('click', () => {
+    if (advanced || voteSent) return;
+    if (session.getMatch()?.status === 'finished') {
+      advanceToMatch();
+      return;
+    }
+    if (!online) {
+      advanced = true;
+      session.nextRound();
+      deps.onNextRound();
+      return;
+    }
+    voteSent = true;
+    voteError = null;
+    session.nextRound();
+    refreshChrome();
+  });
   $(root, '#home').addEventListener('click', deps.onHome);
+
+  // Online: stay on this screen until the server confirms the next round (or rejects the vote).
+  const unsubscribe = session.onUpdate(() => {
+    if (advanced) return;
+    if (session.getMatch()?.status === 'finished') {
+      advanceToMatch();
+      return;
+    }
+    const next = session.getView();
+    if (online && next && next.phase === 'active' && next.roundNumber !== result.roundNumber) {
+      advanceToGame();
+      return;
+    }
+    if (voteSent) {
+      const error = session.getError();
+      if (error) {
+        voteSent = false;
+        voteError = error;
+      }
+    }
+    refreshChrome();
+  });
+  refreshChrome();
+  won ? sfx.win() : sfx.lose();
 
   let raf = 0;
   if (replay) {
@@ -122,5 +209,8 @@ export function mountRoundResult(root: HTMLElement, deps: RoundResultDeps): () =
     };
     raf = requestAnimationFrame(loop);
   }
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    unsubscribe();
+    cancelAnimationFrame(raf);
+  };
 }

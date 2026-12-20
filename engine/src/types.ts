@@ -421,6 +421,8 @@ export type ServerMessage =
       readonly players: readonly RoomPlayerStatus[];
       readonly turnDeadlineMs?: number;
       readonly graceRemainingMs?: number;
+      /** Seats that voted to advance past the finished round. Empty unless a round end is awaiting votes. */
+      readonly nextRoundVotes: readonly PlayerId[];
     }
   | { readonly type: 'view'; readonly view: View }
   | { readonly type: 'match'; readonly match: MatchState }

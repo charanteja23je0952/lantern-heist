@@ -183,7 +183,13 @@ function showRound(): void {
   const s = session;
   if (!s) return showHome();
   const root = swap();
-  stopScreen = mountRoundResult(root, { session: s, onNext: nextOrMatch, onHome: showHome });
+  stopScreen = mountRoundResult(root, {
+    session: s,
+    // Local/demo advance synchronously inside the screen; online waits for the server's next-round view.
+    onNextRound: showGame,
+    onMatchResult: showMatch,
+    onHome: showHome,
+  });
   // Demo mode moves on by itself after the replay has had time to play.
   if (setup.demo) autoTimer = window.setTimeout(nextOrMatch, 7000);
 }

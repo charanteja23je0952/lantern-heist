@@ -786,3 +786,111 @@ test('afkLimit consecutive timeouts forfeits the AFK player', async () => {
     await srv.close();
   }
 });
+
+test('next_round is rejected while a round is still active', async () => {
+  const srv = await startTestServer({ turnSeconds: 30, revealMs: 10 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
+    await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
+
+    c1.send({ type: 'next_round' });
+    const rejected = await c1.waitFor('error', (m) => m.code === 'action_rejected');
+    assert.match(rejected.message, /next round/i);
+    assert.equal(srv.rooms.get(created.room)?.round?.roundNumber, 1);
+    assert.equal(srv.rooms.get(created.room)?.round?.phase, 'active');
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('a single next_round vote waits for the opponent and is broadcast via room_status', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 0, maxTurns: 1 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
+    await Promise.all([c1.waitFor('view', (m) => m.view.roundNumber === 1), c2.waitFor('view', (m) => m.view.roundNumber === 1)]);
+
+    c1.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    c2.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    await c1.waitFor('replay');
+    await c1.waitFor('match', (m) => m.match.rounds.length === 1);
+
+    const c1StatusIndex = c1.messages.length;
+    const c2StatusIndex = c2.messages.length;
+    c1.send({ type: 'next_round' });
+
+    const voted1 = await c1.waitFor('room_status', (m) => m.nextRoundVotes.includes('p1'), 2500, c1StatusIndex);
+    const voted2 = await c2.waitFor('room_status', (m) => m.nextRoundVotes.includes('p1'), 2500, c2StatusIndex);
+    assert.deepEqual(voted1.nextRoundVotes, ['p1']);
+    assert.deepEqual(voted2.nextRoundVotes, ['p1']);
+
+    // The first vote alone must not start round 2.
+    assert.equal(c1.messages.some((m) => m.type === 'view' && m.view.roundNumber === 2), false);
+    assert.equal(c2.messages.some((m) => m.type === 'view' && m.view.roundNumber === 2), false);
+    assert.equal(srv.rooms.get(created.room)?.round?.roundNumber, 1);
+    assert.equal(srv.rooms.get(created.room)?.round?.phase, 'finished');
+
+    // A duplicate vote from the same seat is idempotent: no error, still waiting.
+    const errorsBefore = c1.messages.filter((m) => m.type === 'error').length;
+    c1.send({ type: 'next_round' });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(c1.messages.filter((m) => m.type === 'error').length, errorsBefore);
+    assert.equal(srv.rooms.get(created.room)?.round?.roundNumber, 1);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('both next_round votes start exactly one new round with fresh views for both clients', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 0, maxTurns: 1 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
+    const r1v1 = await c1.waitFor('view', (m) => m.view.roundNumber === 1);
+    const r1v2 = await c2.waitFor('view', (m) => m.view.roundNumber === 1);
+
+    c1.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    c2.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    await c1.waitFor('replay');
+    await c1.waitFor('match', (m) => m.match.rounds.length === 1);
+
+    const c1ViewIndex = c1.messages.length;
+    const c2ViewIndex = c2.messages.length;
+    c1.send({ type: 'next_round' });
+    await c1.waitFor('room_status', (m) => m.nextRoundVotes.includes('p1'));
+    c2.send({ type: 'next_round' });
+
+    const [v1r2, v2r2] = await Promise.all([
+      c1.waitFor('view', (m) => m.view.roundNumber === 2, 2500, c1ViewIndex),
+      c2.waitFor('view', (m) => m.view.roundNumber === 2, 2500, c2ViewIndex),
+    ]);
+    assert.equal(v1r2.view.phase, 'active');
+    assert.equal(v1r2.view.turn, 1);
+    assert.equal(v2r2.view.phase, 'active');
+    assert.equal(v2r2.view.turn, 1);
+    assert.notEqual(v1r2.view.role, r1v1.view.role);
+    assert.notEqual(v2r2.view.role, r1v2.view.role);
+
+    // Exactly one round-2 view per client, and votes are cleared afterwards.
+    assert.equal(c1.messages.filter((m) => m.type === 'view' && m.view.roundNumber === 2).length, 1);
+    assert.equal(c2.messages.filter((m) => m.type === 'view' && m.view.roundNumber === 2).length, 1);
+    const cleared = await c1.waitFor('room_status', (m) => m.status === 'ready' && m.nextRoundVotes.length === 0, 2500);
+    assert.deepEqual(cleared.nextRoundVotes, []);
+    assert.equal(srv.rooms.get(created.room)?.round?.roundNumber, 2);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});

@@ -43,6 +43,9 @@ class LocalGameSession implements GameSession {
     this.view = this.inner.nextRound();
     this.emit();
   }
+  getNextRoundVotes(): null {
+    return null;
+  }
   onUpdate(cb: () => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
