@@ -1,19 +1,49 @@
-import type { Action, ClientMessage, MatchState, ReplayPayload, ServerMessage, View } from '@lantern-heist/engine';
+import type {
+  Action,
+  ClientMessage,
+  MatchState,
+  PlayerId,
+  ReplayPayload,
+  RoomErrorCode,
+  RoomPhase,
+  ServerMessage,
+  View,
+} from '@lantern-heist/engine';
 import type { GameSession } from './session';
 
 /** Where the game server lives. Set VITE_WS_URL at build time, or open the page with ?ws=wss://host. */
 export function serverUrl(): string | null {
   const fromQuery = new URLSearchParams(location.search).get('ws');
   const fromEnv = import.meta.env.VITE_WS_URL as string | undefined;
-  return fromQuery ?? fromEnv ?? null;
+  return fromQuery || fromEnv || null;
 }
 
-const TOKEN_KEY = 'lh.sessionToken';
+const TOKEN_KEY = 'lh.roomSession.';
+const reconnectable = (readyState: number) => readyState === WebSocket.CONNECTING || readyState === WebSocket.OPEN;
 
-/** Online play. Sends only {type:'lock'} when Lock In is pressed. Rejoins by itself if the phone sleeps. */
+export type RoomConnectIntent = { readonly type: 'create_room' } | { readonly type: 'join'; readonly room: string };
+
+export interface RoomSessionState {
+  readonly roomCode: string | null;
+  readonly playerId: PlayerId | null;
+  readonly isHost: boolean | null;
+  readonly status: RoomPhase | null;
+  readonly connected: boolean;
+  readonly matchStarted: boolean;
+  readonly error: { readonly code: RoomErrorCode | 'connection_failed'; readonly message: string } | null;
+}
+
+/** Online room and gameplay transport. Room lifecycle updates are distinct from gameplay views. */
 export class WsSession implements GameSession {
   readonly mode = 'online' as const;
   private ws: WebSocket | null = null;
+  private roomCode: string | null;
+  private playerId: PlayerId | null = null;
+  private isHost: boolean | null = null;
+  private roomStatus: RoomPhase | null = null;
+  private matchStarted = false;
+  private error: RoomSessionState['error'] = null;
+  private sessionToken: string | undefined;
   private view: View | null = null;
   private match: MatchState | null = null;
   private replay: ReplayPayload | null = null;
@@ -21,11 +51,20 @@ export class WsSession implements GameSession {
   private connected = false;
   private closed = false;
   private retry = 0;
+  private reconnectTimer = 0;
 
   constructor(
     private readonly url: string,
-    private readonly room: string,
+    intent: RoomConnectIntent,
   ) {
+    this.roomCode = intent.type === 'join' ? intent.room.trim().toUpperCase() : null;
+    if (this.roomCode) {
+      try {
+        this.sessionToken = sessionStorage.getItem(`${TOKEN_KEY}${this.roomCode}`) ?? undefined;
+      } catch {
+        this.sessionToken = undefined;
+      }
+    }
     this.connect();
     document.addEventListener('visibilitychange', this.onVisible);
   }
@@ -35,49 +74,98 @@ export class WsSession implements GameSession {
   };
 
   private connect(): void {
-    if (this.closed || (this.ws && this.ws.readyState <= WebSocket.OPEN)) return;
-    const ws = new WebSocket(this.url);
+    if (this.closed || (this.ws && reconnectable(this.ws.readyState))) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = 0;
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url);
+    } catch {
+      this.failConnection('Could not connect to the room server. Check the server address and try again.');
+      return;
+    }
     this.ws = ws;
+
     ws.onopen = () => {
+      if (this.closed) return ws.close();
       this.connected = true;
       this.retry = 0;
-      let token: string | undefined;
-      try {
-        token = sessionStorage.getItem(TOKEN_KEY) ?? undefined;
-      } catch {
-        token = undefined;
-      }
-      const msg: ClientMessage = { type: 'join', room: this.room, ...(token ? { sessionToken: token } : {}) };
-      ws.send(JSON.stringify(msg));
+      this.error = null;
+      const message: ClientMessage = this.roomCode
+        ? { type: 'join', room: this.roomCode, ...(this.sessionToken ? { sessionToken: this.sessionToken } : {}) }
+        : { type: 'create_room' };
+      ws.send(JSON.stringify(message));
       this.emit();
     };
-    ws.onmessage = (ev) => {
-      let msg: ServerMessage;
+
+    ws.onmessage = (event) => {
+      if (this.closed || this.ws !== ws) return;
+      let message: ServerMessage;
       try {
-        msg = JSON.parse(String(ev.data)) as ServerMessage;
+        message = JSON.parse(String(event.data)) as ServerMessage;
       } catch {
         return;
       }
-      if (msg.type === 'room_created' || msg.type === 'room_joined' || msg.type === 'room_reconnected') {
+
+      if (message.type === 'room_created' || message.type === 'room_joined' || message.type === 'room_reconnected') {
+        this.roomCode = message.room;
+        this.playerId = message.playerId;
+        this.isHost = message.isHost;
+        this.sessionToken = message.sessionToken;
+        this.error = null;
         try {
-          sessionStorage.setItem(TOKEN_KEY, msg.sessionToken);
+          sessionStorage.setItem(`${TOKEN_KEY}${message.room}`, message.sessionToken);
         } catch {
-          // Reconnect remains best-effort when session storage is unavailable.
+          // Reconnect is best-effort when session storage is unavailable.
         }
-      } else if (msg.type === 'view') this.view = msg.view;
-      else if (msg.type === 'match') this.match = msg.match;
-      else if (msg.type === 'replay') this.replay = msg.replay;
+      } else if (message.type === 'room_status') {
+        if (message.room === this.roomCode) this.roomStatus = message.status;
+      } else if (message.type === 'view') this.view = message.view;
+      else if (message.type === 'match') {
+        this.match = message.match;
+        this.matchStarted = true;
+      } else if (message.type === 'replay') this.replay = message.replay;
+      else if (message.type === 'error') this.error = { code: message.code, message: message.message };
       this.emit();
     };
+
     ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.connected = false;
-      this.emit();
       if (this.closed) return;
-      const wait = Math.min(1000 * 2 ** this.retry, 8000);
-      this.retry += 1;
-      window.setTimeout(() => this.connect(), wait);
+      if (this.roomCode && this.sessionToken) {
+        const wait = Math.min(1000 * 2 ** this.retry, 8000);
+        this.retry += 1;
+        this.reconnectTimer = window.setTimeout(() => this.connect(), wait);
+      } else {
+        this.error = {
+          code: 'connection_failed',
+          message: 'Connection closed before the room was confirmed. Try the request again.',
+        };
+      }
+      this.emit();
     };
     ws.onerror = () => ws.close();
+  }
+
+  private failConnection(message: string): void {
+    this.connected = false;
+    this.error = { code: 'connection_failed', message };
+    this.emit();
+  }
+
+  getRoomState(): RoomSessionState {
+    return {
+      roomCode: this.roomCode,
+      playerId: this.playerId,
+      isHost: this.isHost,
+      status: this.roomStatus,
+      connected: this.connected,
+      matchStarted: this.matchStarted,
+      error: this.error,
+    };
   }
 
   getView(): View | null {
@@ -91,28 +179,35 @@ export class WsSession implements GameSession {
   }
   lock(action: Action): void {
     if (!this.view || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const msg: ClientMessage = { type: 'lock', turn: this.view.turn, action };
-    this.ws.send(JSON.stringify(msg));
+    const message: ClientMessage = { type: 'lock', turn: this.view.turn, action };
+    this.ws.send(JSON.stringify(message));
   }
   nextRound(): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const msg: ClientMessage = { type: 'next_round' };
-    this.ws.send(JSON.stringify(msg));
+    const message: ClientMessage = { type: 'next_round' };
+    this.ws.send(JSON.stringify(message));
   }
-  onUpdate(cb: () => void): () => void {
-    this.listeners.add(cb);
-    return () => this.listeners.delete(cb);
+  onUpdate(callback: () => void): () => void {
+    this.listeners.add(callback);
+    return () => this.listeners.delete(callback);
   }
   isConnected(): boolean {
     return this.connected;
   }
   close(): void {
+    if (this.closed) return;
     this.closed = true;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = 0;
     document.removeEventListener('visibilitychange', this.onVisible);
-    this.listeners.clear();
+    if (this.ws?.readyState === WebSocket.OPEN && this.playerId !== null) {
+      const message: ClientMessage = { type: 'leave' };
+      this.ws.send(JSON.stringify(message));
+    }
     this.ws?.close();
+    this.listeners.clear();
   }
   private emit(): void {
-    for (const l of [...this.listeners]) l();
+    for (const listener of [...this.listeners]) listener();
   }
 }

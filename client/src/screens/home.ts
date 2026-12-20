@@ -7,6 +7,7 @@ import { $ } from '../ui';
 export interface HomeNav {
   start(role: 'thief' | 'guard', botId: string): void;
   demo(): void;
+  playWithFriend(): void;
   help(): void;
 }
 
@@ -34,6 +35,10 @@ export function mountHome(root: HTMLElement, nav: HomeNav): () => void {
     </div>
     <p class="hint" id="botHint"></p>
     <button class="cta" id="start">Start match</button>
+    <div class="friend-entry">
+      <div class="label">Or play online</div>
+      <button class="ghost" id="friend">${icon.users(20)} Play With a Friend</button>
+    </div>
     <button class="link" id="demo" style="align-self:center;margin-top:6px">${icon.play(16)} Watch a demo match</button>
     <p class="foot">15 × 15 grid · play against a bot</p>
   </div>`;
@@ -63,6 +68,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): () => void {
     const id = bot === 'random' ? BOTS[Math.floor(Math.random() * BOTS.length)]!.id : bot;
     nav.start(role, id);
   });
+  $(root, '#friend').addEventListener('click', () => nav.playWithFriend());
   $(root, '#demo').addEventListener('click', () => nav.demo());
   $(root, '#help').addEventListener('click', () => nav.help());
 

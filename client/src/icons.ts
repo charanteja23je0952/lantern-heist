@@ -18,6 +18,8 @@ export const icon = {
   arrowRight: (s = 18) => svg('<path d="M5 12h14M13 6l6 6-6 6"/>', s),
   back: (s = 18) => svg('<path d="M19 12H5M11 18l-6-6 6-6"/>', s),
   share: (s = 18) => svg('<path d="M12 15V3M7.5 7.5L12 3l4.5 4.5M5 13v6.5h14V13"/>', s),
+  copy: (s = 18) => svg('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/>', s),
+  users: (s = 20) => svg('<circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20zM16 5.5a3 3 0 0 1 0 5.8M17 14a4.5 4.5 0 0 1 3.5 4.4V20h-4"/>', s),
   play: (s = 18) => svg('<path d="M7 4.5v15l12-7.5z"/>', s),
   pause: (s = 18) => svg('<path d="M8 5v14M16 5v14"/>', s),
 };

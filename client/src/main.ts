@@ -3,7 +3,9 @@ import type { Role } from '@lantern-heist/engine';
 import { BOTS } from './botInfo';
 import { createLocal } from './net/localSession';
 import type { GameSession } from './net/session';
+import { serverUrl, WsSession } from './net/wsSession';
 import { mountGame } from './screens/game';
+import { mountFriendRoomMenu, mountJoinRoom, mountWaitingRoom } from './screens/friendRooms';
 import { mountHome } from './screens/home';
 import { mountHowTo } from './screens/howto';
 import { mountMatchResult } from './screens/matchResult';
@@ -20,6 +22,7 @@ interface Setup {
 }
 
 let session: GameSession | null = null;
+let roomSession: WsSession | null = null;
 let setup: Setup = { role: 'thief', botId: 'responder', demo: false };
 let stopScreen: () => void = () => undefined;
 let autoTimer = 0;
@@ -76,6 +79,8 @@ function swap(): HTMLElement {
 function endSession(): void {
   session?.close();
   session = null;
+  roomSession?.close();
+  roomSession = null;
 }
 
 function showHome(): void {
@@ -87,8 +92,52 @@ function showHome(): void {
       const bot = BOTS[Math.floor(Math.random() * BOTS.length)];
       startMatch({ role: Math.random() < 0.5 ? 'thief' : 'guard', botId: bot ? bot.id : 'responder', demo: true });
     },
+    playWithFriend: showFriendRoomMenu,
     help: openHelp,
   });
+}
+
+function showFriendRoomMenu(): void {
+  const root = swap();
+  stopScreen = mountFriendRoomMenu(root, {
+    onBack: showHome,
+    onCreate: showCreateRoom,
+    onJoin: showJoinRoom,
+  });
+}
+
+function showCreateRoom(): void {
+  roomSession?.close();
+  const url = serverUrl();
+  roomSession = url ? new WsSession(url, { type: 'create_room' }) : null;
+  showWaitingRoom(url ? undefined : 'Room server is not configured.');
+}
+
+function showJoinRoom(): void {
+  const root = swap();
+  stopScreen = mountJoinRoom(root, {
+    onBack: showFriendRoomMenu,
+    onJoined: (joined) => {
+      roomSession = joined;
+      showWaitingRoom();
+    },
+  });
+}
+
+function showWaitingRoom(initialError?: string): void {
+  const root = swap();
+  stopScreen = mountWaitingRoom(root, {
+    session: roomSession,
+    initialError,
+    onRetry: showCreateRoom,
+    onLeave: leaveRoom,
+  });
+}
+
+function leaveRoom(): void {
+  roomSession?.close();
+  roomSession = null;
+  showFriendRoomMenu();
 }
 
 function startMatch(next: Setup): void {

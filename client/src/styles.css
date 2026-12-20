@@ -77,6 +77,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .grid2 .wide { grid-column: 1 / -1; }
 .hint { color: var(--muted); margin: 2px 0 22px; font-size: 16px; min-height: 24px; }
 .foot { text-align: center; color: var(--muted); font-size: 14px; margin: 14px 0 0; }
+.friend-entry { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); margin-top: 22px; padding-top: 16px; }
+.friend-entry .label { margin: 0; }
 
 /* ---------- game ---------- */
 .game { max-width: 1040px; margin: 0 auto; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
@@ -172,6 +174,32 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .rrow.lost b { color: var(--muted); }
 .share-prev { width: 100%; max-width: 360px; align-self: center; border-radius: 16px; border: 1px solid var(--line); }
 .stack { display: flex; flex-direction: column; gap: 10px; }
+.friend-room { max-width: 520px; }
+.friend-room > .link { align-self: flex-start; }
+.room-options { display: grid; gap: 12px; margin-top: 8px; }
+.room-options .opt { width: 100%; justify-content: flex-start; padding: 0 18px; }
+.room-form { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.room-form label, .room-invite-label { color: var(--muted); font-size: 14px; }
+.room-code-input { width: 100%; min-height: 58px; border: 1px solid var(--line2); border-radius: 12px; background: var(--card); color: var(--text); padding: 0 16px; font: 600 24px ui-monospace, SFMono-Regular, Consolas, monospace; text-transform: uppercase; }
+.room-code-input::placeholder { color: #64728e; }
+.room-error { min-height: 20px; margin: 0; color: var(--danger); font-size: 14px; line-height: 1.4; }
+.room-invite { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.room-code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.room-code { min-width: 0; overflow-wrap: anywhere; color: var(--accent); font: 700 30px ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.room-copy { min-height: 46px; padding: 0 12px; font-size: 14px; }
+.room-copy-status { min-height: 18px; color: var(--muted); font-size: 13px; }
+.room-players { display: grid; gap: 8px; }
+.room-player { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.room-player b { display: block; font-size: 15px; font-weight: 600; }
+.room-player small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.room-player > span { flex: none; color: var(--muted); font-size: 13px; text-align: right; }
+.room-status { padding: 14px 15px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card2); color: var(--ice); font-size: 15px; line-height: 1.45; }
+.room-status.is-error { border-color: #7a2b3b; background: var(--danger-bg); color: #ffc9ce; }
+.room-leave { align-self: center; }
+@media (max-width: 400px) {
+  .room-code-row { grid-template-columns: minmax(0, 1fr); }
+  .room-copy { justify-self: start; }
+}
 
 /* ---------- how to play ---------- */
 .howto .cards { display: grid; gap: 12px; }
