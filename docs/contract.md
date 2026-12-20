@@ -22,10 +22,10 @@ Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `
 A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
 
 ## Sessions
-- **Vs-bot (shipped on `main`):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
-- **Online WebSocket (in progress on branch `a/online-rooms`):** Source of truth is `ClientMessage`, `ServerMessage`, and `RoomPhase` in `engine/src/types.ts`.
+- **Vs-bot (shipped):** `CreateLocalSession` (`submitAction` counts as Lock In and returns the next `View`; `getReplay()` works after the round ends).
+- **Online WebSocket (shipped on `main`, live on AWS):** Source of truth is `ClientMessage`, `ServerMessage`, and `RoomPhase` in `engine/src/types.ts`.
 
-### Online WebSocket protocol (`a/online-rooms`)
+### Online WebSocket protocol
 
 Client → Server (`ClientMessage`):
 - `{ type: 'join', room, sessionToken? }` — joins `room` (normalized uppercase room code). Creates the room if absent; rejects a 3rd distinct player with `error`. Rejoins the existing seat when `sessionToken` matches.

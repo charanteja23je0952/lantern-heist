@@ -1,11 +1,27 @@
 # Deployment
 
+## Production status
+
+| Item | Value |
+| --- | --- |
+| Frontend | AWS Amplify Hosting, auto-deploys from `main` — https://lantern-heist.amplify.app/ |
+| Backend | ECS Express Mode service `lantern-heist-server`, cluster `default`, Fargate, **1 task** |
+| Region | `ap-south-2` (Hyderabad) |
+| Image registry | Amazon ECR repository `lantern-heist-server` (`linux/amd64`, tagged with the Git commit SHA) |
+| Image publishing | GitHub Actions (`.github/workflows/publish-server-image.yml`) using an IAM role via OIDC; no stored AWS keys |
+| Logs | Amazon CloudWatch |
+| Amplify variable | `VITE_WS_URL=wss://<ecs-express-domain>` |
+| Health check | `GET /health` → `{"ok":true,"rooms":N,"configVersion":"3.2.0"}` |
+
+The workflow only **builds and pushes** the image to ECR. Rolling that image out to the ECS service is a separate step, and
+should only be done when `/health` reports `"rooms":0`.
+
 Two pieces must be deployed separately:
 
 | Piece | Platform | Config |
 | --- | --- | --- |
 | Frontend (static SPA) | AWS Amplify Hosting | root `amplify.yml` |
-| Game server (WebSocket + `/health`) | **AWS ECS Express Mode (Fargate)** — intended | root `Dockerfile` |
+| Game server (WebSocket + `/health`) | **AWS ECS Express Mode (Fargate)** — production | root `Dockerfile` |
 | (alternative) Game server | Render web service | root `render.yaml` blueprint |
 
 The game server is a single-instance, in-memory Node.js process. It must run
@@ -13,7 +29,7 @@ The game server is a single-instance, in-memory Node.js process. It must run
 
 ---
 
-## 1. ECS Express Mode (intended)
+## 1. ECS Express Mode (production)
 
 ### Build the image
 
