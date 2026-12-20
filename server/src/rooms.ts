@@ -9,6 +9,7 @@ import type {
   GameState,
   MatchState,
   PlayerId,
+  RoomErrorCode,
   RoomPhase,
   ServerMessage,
 } from '@lantern-heist/engine';
@@ -28,6 +29,7 @@ export interface SeatState {
 
 export interface RoomState {
   readonly room: string;
+  readonly hostPlayerId: PlayerId;
   readonly seed: string;
   readonly config: GameConfig;
   status: RoomPhase;
@@ -44,17 +46,33 @@ export interface RoomState {
   lastActivityMs: number;
 }
 
+export interface RoomOperationError {
+  readonly kind: 'error';
+  readonly code: RoomErrorCode;
+  readonly message: string;
+}
+
+export type CreateRoomResult =
+  | { readonly kind: 'created'; readonly room: RoomState; readonly seat: SeatState }
+  | RoomOperationError;
 export type JoinResult =
   | { readonly kind: 'joined'; readonly room: RoomState; readonly seat: SeatState; readonly isFull: boolean }
-  | { readonly kind: 'rejoined'; readonly room: RoomState; readonly seat: SeatState }
-  | { readonly kind: 'error'; readonly message: string };
+  | { readonly kind: 'reconnected'; readonly room: RoomState; readonly seat: SeatState }
+  | RoomOperationError;
 
-const ROOM_CODE_RE = /^[A-Z0-9]{4,8}$/;
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
+const MAX_ROOM_CODE_ATTEMPTS = 32;
 const VALID_CHESTS = new Set<string>(['A', 'B', 'C']);
 
 export function normalizeRoomCode(raw: string): string | null {
+  if (raw.length > 64) return null;
   const code = raw.trim().toUpperCase();
   return ROOM_CODE_RE.test(code) ? code : null;
+}
+
+export function generateRoomCode(): string {
+  return [...randomBytes(6)].map((byte) => ROOM_CODE_ALPHABET[byte & 31]!).join('');
 }
 
 function isCoord(value: unknown): value is Coord {
@@ -109,11 +127,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'join': {
       if (typeof obj['room'] !== 'string') return null;
       const token = obj['sessionToken'];
-      if (token !== undefined && typeof token !== 'string') return null;
+      if (token !== undefined && (typeof token !== 'string' || token.length === 0 || token.length > 128)) return null;
       return token !== undefined
         ? { type: 'join', room: obj['room'], sessionToken: token }
         : { type: 'join', room: obj['room'] };
     }
+    case 'create_room':
+      return { type: 'create_room' };
     case 'lock': {
       const turn = obj['turn'];
       if (typeof turn !== 'number' || !Number.isInteger(turn) || turn < 1) return null;
@@ -163,12 +183,20 @@ export function clearGraceTimers(room: RoomState): void {
 export class RoomManager {
   private readonly rooms = new Map<string, RoomState>();
   private readonly socketToSeat = new Map<WebSocket, { readonly room: string; readonly playerId: PlayerId }>();
+  private readonly tokenToSeat = new Map<string, { readonly room: string; readonly playerId: PlayerId }>();
+  private readonly expiredCodes = new Map<string, number>();
   private readonly defaultConfig: GameConfig;
   private readonly seedFactory: () => string;
+  private readonly roomCodeFactory: () => string;
 
-  constructor(defaultConfig: GameConfig, seedFactory: () => string = () => randomBytes(8).toString('hex')) {
+  constructor(
+    defaultConfig: GameConfig,
+    seedFactory: () => string = () => randomBytes(8).toString('hex'),
+    roomCodeFactory: () => string = generateRoomCode,
+  ) {
     this.defaultConfig = defaultConfig;
     this.seedFactory = seedFactory;
+    this.roomCodeFactory = roomCodeFactory;
   }
 
   get size(): number {
@@ -189,71 +217,124 @@ export class RoomManager {
     return { room, seat };
   }
 
+  create(ws: WebSocket): CreateRoomResult {
+    if (this.socketToSeat.has(ws)) {
+      return { kind: 'error', code: 'already_joined', message: 'This connection already belongs to a room.' };
+    }
+
+    for (let attempt = 0; attempt < MAX_ROOM_CODE_ATTEMPTS; attempt++) {
+      const code = normalizeRoomCode(this.roomCodeFactory());
+      if (!code || this.rooms.has(code)) continue;
+
+      const room = this.makeRoom(code);
+      const seat = this.makeSeat('p1', ws);
+      room.seats.p1 = seat;
+      this.rooms.set(code, room);
+      this.bindSeat(room, seat, ws);
+      this.expiredCodes.delete(code);
+      return { kind: 'created', room, seat };
+    }
+
+    return {
+      kind: 'error',
+      code: 'room_code_unavailable',
+      message: 'Could not generate an available room code. Please try again.',
+    };
+  }
+
   join(rawCode: string, ws: WebSocket, sessionToken?: string): JoinResult {
     const code = normalizeRoomCode(rawCode);
     if (!code) {
-      return { kind: 'error', message: 'Invalid room code. Use 4 to 8 letters or digits.' };
+      return { kind: 'error', code: 'invalid_room_code', message: 'Invalid room code. Enter the six-character invitation code.' };
     }
 
-    // Detach if the same socket was previously bound elsewhere.
-    this.detach(ws);
-
-    let room = this.rooms.get(code);
-    if (!room) {
-      room = {
-        room: code,
-        seed: this.seedFactory(),
-        config: this.defaultConfig,
-        status: 'waiting_for_opponent',
-        seats: {},
-        match: null,
-        round: null,
-        pendingActions: {},
-        turnDeadlineMs: null,
-        pausedTurnRemainingMs: null,
-        turnTimer: null,
-        revealTimer: null,
-        nextRoundVotes: new Set(),
-        lastActivityMs: Date.now(),
-      };
-      this.rooms.set(code, room);
-    }
-
-    room.lastActivityMs = Date.now();
-
-    // Check reconnect token first.
-    if (sessionToken) {
-      for (const playerId of ['p1', 'p2'] as const) {
-        const existing = room.seats[playerId];
-        if (existing && existing.sessionToken === sessionToken) {
-          if (existing.ws && existing.ws !== ws) {
-            this.socketToSeat.delete(existing.ws);
-            try {
-              existing.ws.close(4000, 'Replaced by reconnect');
-            } catch {
-              // ignore closing error on stale socket
-            }
-          }
-          existing.ws = ws;
-          existing.connected = true;
-          this.socketToSeat.set(ws, { room: code, playerId });
-          return { kind: 'rejoined', room, seat: existing };
-        }
+    const binding = this.socketToSeat.get(ws);
+    if (binding) {
+      const boundRoom = this.rooms.get(binding.room);
+      const boundSeat = boundRoom?.seats[binding.playerId];
+      if (binding.room === code && boundSeat && boundSeat.sessionToken === sessionToken) {
+        return { kind: 'reconnected', room: boundRoom!, seat: boundSeat };
       }
+      return { kind: 'error', code: 'already_joined', message: 'This connection already belongs to a room.' };
+    }
+
+    const room = this.rooms.get(code);
+    if (!room) {
+      const expiry = this.expiredCodes.get(code);
+      if (expiry !== undefined && expiry > Date.now()) {
+        return { kind: 'error', code: 'room_expired', message: 'This room has expired.' };
+      }
+      this.expiredCodes.delete(code);
+      return { kind: 'error', code: 'room_not_found', message: 'No room exists with that invitation code.' };
     }
 
     if (room.status === 'closed') {
-      return { kind: 'error', message: 'Room is closed.' };
+      return { kind: 'error', code: 'room_closed', message: 'This room is closed.' };
     }
 
-    const openSlot: PlayerId | null = !room.seats.p1 ? 'p1' : !room.seats.p2 ? 'p2' : null;
-    if (!openSlot) {
-      return { kind: 'error', message: 'Room is full.' };
+    if (sessionToken !== undefined) {
+      const tokenRef = this.tokenToSeat.get(sessionToken);
+      if (!tokenRef || tokenRef.room !== code) {
+        return { kind: 'error', code: 'invalid_reconnect_token', message: 'Reconnect token is invalid for this room.' };
+      }
+
+      const existing = room.seats[tokenRef.playerId];
+      if (!existing || existing.sessionToken !== sessionToken) {
+        return { kind: 'error', code: 'invalid_reconnect_token', message: 'Reconnect token is no longer valid.' };
+      }
+      if (existing.ws && existing.ws !== ws) {
+        this.socketToSeat.delete(existing.ws);
+        try {
+          existing.ws.close(4000, 'Replaced by reconnect');
+        } catch {
+          // Ignore a stale socket close failure.
+        }
+      }
+      existing.ws = ws;
+      existing.connected = true;
+      this.socketToSeat.set(ws, { room: code, playerId: existing.playerId });
+      room.lastActivityMs = Date.now();
+      return { kind: 'reconnected', room, seat: existing };
     }
 
-    const seat: SeatState = {
-      playerId: openSlot,
-      sessionToken: randomBytes(16).toString('hex'),
+    if (room.seats.p2) {
+      return { kind: 'error', code: 'room_full', message: 'This room already has two players.' };
+    }
+
+    const seat = this.makeSeat('p2', ws);
+    room.seats.p2 = seat;
+    this.bindSeat(room, seat, ws);
+    room.lastActivityMs = Date.now();
+    const isFull = Boolean(room.seats.p1 && room.seats.p2);
+    return { kind: 'joined', room, seat, isFull };
+  }
+
+  private makeRoom(code: string): RoomState {
+    return {
+      room: code,
+      hostPlayerId: 'p1',
+      seed: this.seedFactory(),
+      config: this.defaultConfig,
+      status: 'waiting_for_opponent',
+      seats: {},
+      match: null,
+      round: null,
+      pendingActions: {},
+      turnDeadlineMs: null,
+      pausedTurnRemainingMs: null,
+      turnTimer: null,
+      revealTimer: null,
+      nextRoundVotes: new Set(),
+      lastActivityMs: Date.now(),
+    };
+  }
+
+  private makeSeat(playerId: PlayerId, ws: WebSocket): SeatState {
+    let sessionToken = randomBytes(16).toString('hex');
+    while (this.tokenToSeat.has(sessionToken)) sessionToken = randomBytes(16).toString('hex');
+    return {
+      playerId,
+      sessionToken,
       ws,
       connected: true,
       afkStreak: 0,
@@ -262,10 +343,31 @@ export class RoomManager {
       graceStartedMs: null,
       graceEndsAtMs: null,
     };
-    room.seats[openSlot] = seat;
-    this.socketToSeat.set(ws, { room: code, playerId: openSlot });
-    const isFull = Boolean(room.seats.p1 && room.seats.p2);
-    return { kind: 'joined', room, seat, isFull };
+  }
+
+  private bindSeat(room: RoomState, seat: SeatState, ws: WebSocket): void {
+    this.socketToSeat.set(ws, { room: room.room, playerId: seat.playerId });
+    this.tokenToSeat.set(seat.sessionToken, { room: room.room, playerId: seat.playerId });
+  }
+
+  private removeRoom(code: string, room: RoomState, expiredAtMs: number): void {
+    clearRoomTimers(room);
+    clearGraceTimers(room);
+    for (const playerId of ['p1', 'p2'] as const) {
+      const seat = room.seats[playerId];
+      if (!seat) continue;
+      this.tokenToSeat.delete(seat.sessionToken);
+      if (seat.ws) {
+        this.socketToSeat.delete(seat.ws);
+        try {
+          seat.ws.close(1000, 'Room expired');
+        } catch {
+          // Ignore a stale socket close failure.
+        }
+      }
+    }
+    this.rooms.delete(code);
+    this.expiredCodes.set(code, expiredAtMs);
   }
 
   detach(ws: WebSocket): { readonly room: RoomState; readonly seat: SeatState } | null {
@@ -301,17 +403,20 @@ export class RoomManager {
     }
     this.rooms.clear();
     this.socketToSeat.clear();
+    this.tokenToSeat.clear();
+    this.expiredCodes.clear();
   }
 
   reapIdle(nowMs: number, maxIdleMs: number): number {
     let removed = 0;
+    for (const [code, expiry] of this.expiredCodes) {
+      if (expiry <= nowMs) this.expiredCodes.delete(code);
+    }
     for (const [code, room] of this.rooms.entries()) {
       const bothDisconnected = !room.seats.p1?.connected && !room.seats.p2?.connected;
       const stale = nowMs - room.lastActivityMs >= maxIdleMs;
       if ((room.status === 'closed' && stale) || (bothDisconnected && stale)) {
-        clearRoomTimers(room);
-        clearGraceTimers(room);
-        this.rooms.delete(code);
+        this.removeRoom(code, room, nowMs + Math.max(60_000, maxIdleMs));
         removed++;
       }
     }

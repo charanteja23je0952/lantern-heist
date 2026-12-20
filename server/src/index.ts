@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { DEFAULT_CONFIG, type GameConfig } from '@lantern-heist/engine';
+import { DEFAULT_CONFIG, type GameConfig, type RoomErrorCode } from '@lantern-heist/engine';
 import {
   buildReplay,
   broadcastRoomStatus,
@@ -20,6 +20,7 @@ export interface LanternServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly config?: GameConfig;
   readonly seedFactory?: () => string;
+  readonly roomCodeFactory?: () => string;
   readonly maxIdleMs?: number;
   readonly reapIntervalMs?: number;
 }
@@ -34,6 +35,12 @@ export interface LanternServerHandle {
 
 const DEFAULT_MAX_IDLE_MS = 15 * 60 * 1000;
 const DEFAULT_REAP_INTERVAL_MS = 60 * 1000;
+const MAX_ROOM_ATTEMPTS_PER_CONNECTION = 10;
+const MAX_INVALID_MESSAGES_PER_CONNECTION = 5;
+
+function sendRoomError(ws: WebSocket, code: RoomErrorCode, message: string): void {
+  sendMessage(ws, { type: 'error', code, message });
+}
 
 function parseAllowedOrigins(raw: string | undefined): readonly string[] | undefined {
   if (!raw || raw.trim() === '') return undefined;
@@ -48,7 +55,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
   const allowedOrigins = options.allowedOrigins;
   const maxIdleMs = options.maxIdleMs ?? DEFAULT_MAX_IDLE_MS;
   const reapIntervalMs = options.reapIntervalMs ?? DEFAULT_REAP_INTERVAL_MS;
-  const rooms = new RoomManager(config, options.seedFactory);
+  const rooms = new RoomManager(config, options.seedFactory, options.roomCodeFactory);
 
   const server = http.createServer((req, res) => {
     const url = req.url?.split('?')[0];
@@ -63,6 +70,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
 
   const wss = new WebSocketServer({
     server,
+    maxPayload: 16 * 1024,
     verifyClient: (info, done) => {
       if (!allowedOrigins || allowedOrigins.length === 0) {
         done(true);
@@ -83,30 +91,53 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
   reaper.unref();
 
   wss.on('connection', (ws: WebSocket) => {
+    let roomAttempts = 0;
+    let invalidMessages = 0;
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
       const msg = parseClientMessage(text);
       if (!msg) {
-        sendMessage(ws, { type: 'error', message: 'Invalid message payload.' });
+        invalidMessages++;
+        sendRoomError(ws, 'invalid_request', 'Invalid message payload.');
+        if (invalidMessages >= MAX_INVALID_MESSAGES_PER_CONNECTION) ws.close(1008, 'Too many invalid messages');
         return;
       }
 
-      if (msg.type === 'join') {
-        const res = rooms.join(msg.room, ws, msg.sessionToken);
+      if (msg.type === 'create_room' || msg.type === 'join') {
+        roomAttempts++;
+        if (roomAttempts > MAX_ROOM_ATTEMPTS_PER_CONNECTION) {
+          sendRoomError(ws, 'rate_limited', 'Too many room attempts on this connection.');
+          ws.close(1008, 'Too many room attempts');
+          return;
+        }
+
+        const res = msg.type === 'create_room' ? rooms.create(ws) : rooms.join(msg.room, ws, msg.sessionToken);
         if (res.kind === 'error') {
-          sendMessage(ws, { type: 'error', message: res.message });
+          sendRoomError(ws, res.code, res.message);
           return;
         }
 
         const { room, seat } = res;
-        sendMessage(ws, {
-          type: 'joined',
-          room: room.room,
-          playerId: seat.playerId,
-          sessionToken: seat.sessionToken,
-        });
+        if (res.kind === 'created') {
+          sendMessage(ws, {
+            type: 'room_created',
+            room: room.room,
+            playerId: seat.playerId,
+            isHost: true,
+            sessionToken: seat.sessionToken,
+          });
+          broadcastRoomStatus(room);
+          return;
+        }
 
-        if (res.kind === 'rejoined') {
+        if (res.kind === 'reconnected') {
+          sendMessage(ws, {
+            type: 'room_reconnected',
+            room: room.room,
+            playerId: seat.playerId,
+            isHost: room.hostPlayerId === seat.playerId,
+            sessionToken: seat.sessionToken,
+          });
           if (room.match) {
             sendMessage(ws, { type: 'match', match: room.match });
           }
@@ -121,6 +152,13 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
           return;
         }
 
+        sendMessage(ws, {
+          type: 'room_joined',
+          room: room.room,
+          playerId: seat.playerId,
+          isHost: false,
+          sessionToken: seat.sessionToken,
+        });
         if (res.isFull && !room.match) {
           startMatchInRoom(room);
         } else {
@@ -131,7 +169,7 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
 
       const bound = rooms.getSeatBySocket(ws);
       if (!bound) {
-        sendMessage(ws, { type: 'error', message: 'Join a room first.' });
+        sendRoomError(ws, 'invalid_request', 'Create or join a room first.');
         return;
       }
       const { room, seat } = bound;

@@ -82,6 +82,16 @@ async function connectClient(port: number): Promise<TestClient> {
   };
 }
 
+async function createRoom(client: TestClient) {
+  client.send({ type: 'create_room' });
+  return client.waitFor('room_created');
+}
+
+async function joinRoom(client: TestClient, room: string, sessionToken?: string) {
+  client.send({ type: 'join', room, ...(sessionToken ? { sessionToken } : {}) });
+  return client.waitFor('room_joined');
+}
+
 function getHealth(port: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     http
@@ -101,6 +111,7 @@ async function startTestServer(overrides?: {
   graceSeconds?: number;
   graceTotalSeconds?: number;
   afkLimit?: number;
+  roomCodeFactory?: () => string;
 }): Promise<LanternServerHandle> {
   const config = makeConfig({
     turnSeconds: overrides?.turnSeconds ?? 2,
@@ -114,6 +125,7 @@ async function startTestServer(overrides?: {
     port: 0,
     config,
     seedFactory: () => 'test-seed-1',
+    ...(overrides?.roomCodeFactory ? { roomCodeFactory: overrides.roomCodeFactory } : {}),
   });
 }
 
@@ -130,22 +142,77 @@ test('health endpoint responds 200 OK', async () => {
   }
 });
 
-test('two clients join, receive sanitised role views, and third client is rejected', async () => {
+test('create returns a six-character code and assigns the creator as host p1', async () => {
+  const srv = await startTestServer({ roomCodeFactory: () => 'ABC234' });
+  const c1 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    assert.equal(created.room, 'ABC234');
+    assert.match(created.room, /^[A-HJ-NP-Z2-9]{6}$/);
+    assert.equal(created.playerId, 'p1');
+    assert.equal(created.isHost, true);
+    assert.equal(typeof created.sessionToken, 'string');
+    assert.equal(srv.rooms.get(created.room)?.hostPlayerId, 'p1');
+    assert.equal(srv.rooms.get(created.room)?.seats.p1?.sessionToken, created.sessionToken);
+    assert.equal(srv.rooms.get(created.room)?.seats.p2, undefined);
+  } finally {
+    await c1.close();
+    await srv.close();
+  }
+});
+
+test('room code collision retries until a unique code is available', async () => {
+  const codes = ['ABC234', 'ABC234', 'DEF567'];
+  let nextCode = 0;
+  const srv = await startTestServer({ roomCodeFactory: () => codes[nextCode++] ?? 'DEF567' });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const first = await createRoom(c1);
+    const second = await createRoom(c2);
+    assert.equal(first.room, 'ABC234');
+    assert.equal(second.room, 'DEF567');
+    assert.equal(srv.rooms.size, 2);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('invalid and nonexistent invitation codes are rejected without creating rooms', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  try {
+    c1.send({ type: 'join', room: 'bad!' });
+    const invalid = await c1.waitFor('error', (m) => m.code === 'invalid_room_code');
+    assert.match(invalid.message, /invalid room code/i);
+
+    c1.send({ type: 'join', room: 'ZZZZZZ' });
+    const missing = await c1.waitFor('error', (m) => m.code === 'room_not_found');
+    assert.match(missing.message, /no room exists/i);
+    assert.equal(srv.rooms.size, 0);
+  } finally {
+    await c1.close();
+    await srv.close();
+  }
+});
+
+test('two clients join an existing room, receive sanitised role views, and third client is rejected', async () => {
   const srv = await startTestServer();
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
   const c3 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'ab12' });
-    const j1 = await c1.waitFor('joined');
-    assert.equal(j1.room, 'AB12');
-    assert.equal(j1.playerId, 'p1');
+    const created = await createRoom(c1);
+    assert.match(created.room, /^[A-HJ-NP-Z2-9]{6}$/);
     const st1 = await c1.waitFor('room_status', (m) => m.status === 'waiting_for_opponent');
     assert.equal(st1.status, 'waiting_for_opponent');
 
-    c2.send({ type: 'join', room: 'AB12' });
-    const j2 = await c2.waitFor('joined');
+    const j2 = await joinRoom(c2, `  ${created.room.toLowerCase()}  `);
     assert.equal(j2.playerId, 'p2');
+    assert.equal(j2.isHost, false);
+    assert.ok(!JSON.stringify(c2.messages).includes(created.sessionToken));
+    assert.ok(!JSON.stringify(c1.messages).includes(j2.sessionToken));
 
     const v1 = await c1.waitFor('view');
     const v2 = await c2.waitFor('view');
@@ -156,16 +223,80 @@ test('two clients join, receive sanitised role views, and third client is reject
     assert.equal('alarmLabels' in guardView, false);
     assert.equal('opponentLocked' in st1, false);
 
-    // No replay leaked before round ends.
     assert.equal(c1.messages.some((m) => m.type === 'replay'), false);
     assert.equal(c2.messages.some((m) => m.type === 'replay'), false);
 
-    // Third distinct client is rejected.
-    c3.send({ type: 'join', room: 'AB12' });
-    const err = await c3.waitFor('error');
-    assert.match(err.message, /full/i);
+    c3.send({ type: 'join', room: created.room });
+    const err = await c3.waitFor('error', (m) => m.code === 'room_full');
+    assert.match(err.message, /two players/i);
   } finally {
     await Promise.all([c1.close(), c2.close(), c3.close()]);
+    await srv.close();
+  }
+});
+
+test('duplicate connections do not allocate another seat and tokens cannot cross rooms', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  const c3 = await connectClient(srv.port);
+  const c4 = await connectClient(srv.port);
+  try {
+    const first = await createRoom(c1);
+    const second = await createRoom(c2);
+
+    c1.send({ type: 'join', room: first.room });
+    const duplicate = await c1.waitFor('error', (m) => m.code === 'already_joined');
+    assert.match(duplicate.message, /already belongs/i);
+    assert.equal(srv.rooms.get(first.room)?.seats.p2, undefined);
+
+    c3.send({ type: 'join', room: second.room, sessionToken: first.sessionToken });
+    const wrongRoomToken = await c3.waitFor('error', (m) => m.code === 'invalid_reconnect_token');
+    assert.match(wrongRoomToken.message, /invalid for this room/i);
+    assert.equal(srv.rooms.get(second.room)?.seats.p2, undefined);
+
+    const joined = await joinRoom(c4, first.room);
+    assert.equal(joined.playerId, 'p2');
+    assert.equal(srv.rooms.get(first.room)?.hostPlayerId, 'p1');
+  } finally {
+    await Promise.all([c1.close(), c2.close(), c3.close(), c4.close()]);
+    await srv.close();
+  }
+});
+
+test('expired room codes are rejected and released for future room creation', async () => {
+  const srv = await startTestServer({ roomCodeFactory: () => 'ABC234' });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  const c3 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await c1.close();
+    srv.rooms.get(created.room)!.seats.p1!.connected = false;
+    assert.equal(srv.rooms.reapIdle(Date.now() + 1_000, 0), 1);
+    assert.equal(srv.rooms.get(created.room), undefined);
+
+    c2.send({ type: 'join', room: created.room });
+    const expired = await c2.waitFor('error', (m) => m.code === 'room_expired');
+    assert.match(expired.message, /expired/i);
+
+    const replacement = await createRoom(c3);
+    assert.equal(replacement.room, created.room);
+  } finally {
+    await Promise.all([c1.close(), c2.close(), c3.close()]);
+    await srv.close();
+  }
+});
+
+test('repeated invalid room attempts are rate limited per connection', async () => {
+  const srv = await startTestServer();
+  const c1 = await connectClient(srv.port);
+  try {
+    for (let i = 0; i < 11; i++) c1.send({ type: 'join', room: 'ZZZZZZ' });
+    const limited = await c1.waitFor('error', (m) => m.code === 'rate_limited');
+    assert.match(limited.message, /too many room attempts/i);
+  } finally {
+    await c1.close();
     await srv.close();
   }
 });
@@ -175,8 +306,8 @@ test('simultaneous lock resolves once; stale and duplicate locks are ignored', a
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'ROOM1' });
-    c2.send({ type: 'join', room: 'ROOM1' });
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     // Stale turn lock ignored.
@@ -205,8 +336,8 @@ test('turn timeout auto-submits wait and advances the turn', async () => {
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'TIME1' });
-    c2.send({ type: 'join', room: 'TIME1' });
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     const v1Next = await c1.waitFor('view', (m) => m.view.turn === 2, 2000);
@@ -223,17 +354,18 @@ test('reconnect with sessionToken restores seat and current view', async () => {
   const c2 = await connectClient(srv.port);
   let c1b: TestClient | null = null;
   try {
-    c1.send({ type: 'join', room: 'RECN1' });
-    const j1 = await c1.waitFor('joined');
-    c2.send({ type: 'join', room: 'RECN1' });
+    const j1 = await createRoom(c1);
+    await joinRoom(c2, j1.room);
     const v1Before = await c1.waitFor('view');
 
     await c1.close();
     c1b = await connectClient(srv.port);
-    c1b.send({ type: 'join', room: 'RECN1', sessionToken: j1.sessionToken });
-    const j1b = await c1b.waitFor('joined');
+    c1b.send({ type: 'join', room: j1.room, sessionToken: j1.sessionToken });
+    const j1b = await c1b.waitFor('room_reconnected');
     const v1After = await c1b.waitFor('view');
     assert.equal(j1b.playerId, j1.playerId);
+    assert.equal(j1b.isHost, true);
+    assert.equal(srv.rooms.get(j1.room)?.hostPlayerId, 'p1');
     assert.equal(v1After.view.role, v1Before.view.role);
     assert.equal(v1After.view.turn, v1Before.view.turn);
   } finally {
@@ -247,8 +379,8 @@ test('finishing a round emits match and replay, and next_round swaps roles', asy
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'RND12' });
-    c2.send({ type: 'join', room: 'RND12' });
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
     const v1R1 = await c1.waitFor('view', (m) => m.view.roundNumber === 1);
     await c2.waitFor('view', (m) => m.view.roundNumber === 1);
 
@@ -279,10 +411,8 @@ test('disconnect pauses the turn clock and reconnect resumes it', async () => {
   const c2 = await connectClient(srv.port);
   let c2b: TestClient | null = null;
   try {
-    c1.send({ type: 'join', room: 'GRACE1' });
-    const j1 = await c1.waitFor('joined');
-    c2.send({ type: 'join', room: 'GRACE1' });
-    const j2 = await c2.waitFor('joined');
+    const j1 = await createRoom(c1);
+    const j2 = await joinRoom(c2, j1.room);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     await c2.close();
@@ -294,9 +424,10 @@ test('disconnect pauses the turn clock and reconnect resumes it', async () => {
     assert.ok((paused.graceRemainingMs ?? 0) > 0);
 
     c2b = await connectClient(srv.port);
-    c2b.send({ type: 'join', room: 'GRACE1', sessionToken: j2.sessionToken });
-    const j2b = await c2b.waitFor('joined');
+    c2b.send({ type: 'join', room: j1.room, sessionToken: j2.sessionToken });
+    const j2b = await c2b.waitFor('room_reconnected');
     assert.equal(j2b.playerId, 'p2');
+    assert.equal(j2b.isHost, false);
     await c2b.waitFor('view');
 
     // c2b is a fresh client: its room_status messages all post-date the reconnect.
@@ -313,9 +444,10 @@ test('grace expiry forfeits the disconnected player and closes the room', async 
   const srv = await startTestServer({ turnSeconds: 30, revealMs: 10, graceSeconds: 0.15 });
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
+  const c3 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'FORF1' });
-    c2.send({ type: 'join', room: 'FORF1' });
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     await c2.close();
@@ -328,8 +460,11 @@ test('grace expiry forfeits the disconnected player and closes the room', async 
     assert.equal(match.match.winnerId, 'p1');
     const closed = await c1.waitFor('room_status', (m) => m.status === 'closed');
     assert.equal(closed.status, 'closed');
+    c3.send({ type: 'join', room: created.room });
+    const closedJoin = await c3.waitFor('error', (m) => m.code === 'room_closed');
+    assert.match(closedJoin.message, /closed/i);
   } finally {
-    await Promise.all([c1.close(), c2.close()]);
+    await Promise.all([c1.close(), c2.close(), c3.close()]);
     await srv.close();
   }
 });
@@ -339,8 +474,8 @@ test('afkLimit consecutive timeouts forfeits the AFK player', async () => {
   const c1 = await connectClient(srv.port);
   const c2 = await connectClient(srv.port);
   try {
-    c1.send({ type: 'join', room: 'AFK01' });
-    c2.send({ type: 'join', room: 'AFK01' });
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
     await Promise.all([c1.waitFor('view'), c2.waitFor('view')]);
 
     const replay = await c1.waitFor('replay', undefined, 3000);

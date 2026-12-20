@@ -58,7 +58,7 @@ export class WsSession implements GameSession {
       } catch {
         return;
       }
-      if (msg.type === 'joined') {
+      if (msg.type === 'room_created' || msg.type === 'room_joined' || msg.type === 'room_reconnected') {
         try {
           sessionStorage.setItem(TOKEN_KEY, msg.sessionToken);
         } catch {
