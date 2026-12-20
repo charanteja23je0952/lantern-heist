@@ -23,7 +23,7 @@ export interface GameDeps {
   onQuit(): void;
 }
 
-type Phase = 'planning' | 'resolving' | 'reveal' | 'done';
+type Phase = 'planning' | 'resolving' | 'waiting' | 'reveal' | 'done';
 type Dir = 'north' | 'east' | 'south' | 'west';
 
 const same = (a: Coord, b: Coord) => a.x === b.x && a.y === b.y;
@@ -90,6 +90,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
       </div>
     </div>
     <div class="banner" id="banner" role="status" aria-live="polite"></div>
+    <div class="online-status hidden" id="onlineStatus" role="status" aria-live="polite"></div>
     <div class="board-wrap board" id="bw"><canvas id="cv" role="img"></canvas></div>
     <div class="chips" id="chips"></div>
     <div class="actions" id="acts"></div>
@@ -104,13 +105,14 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   const board = new Board(canvas);
 
   // ---------------------------------------------------------------- state
-  let phase: Phase = 'planning';
+  let phase: Phase = session.mode === 'online' ? 'waiting' : 'planning';
   let chosen: Action | null = null;
   let selected: Coord | null = null;
   let plannedPath: Coord[] = [];
   let keySteps: Coord[] = [];
   let decoyOpen = false;
   let lockedAction: Action | null = null;
+  let actionSent = false;
 
   // clock (performance.now ms). Phase deadlines shift while the help overlay is open.
   let phaseEnd = 0; // end of the resolving or reveal phase
@@ -118,6 +120,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   let demoStage = 0;
   let demoAction: Action | null = null;
   let lastTick = performance.now();
+  let lastOnlineSeconds: number | null = null;
 
   // client memory (S5). Built only from Views.
   const memory = new Map<string, TileType>();
@@ -277,6 +280,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     if (phase !== 'planning') return;
     phase = 'resolving';
     lockedAction = action;
+    actionSent = false;
     phaseEnd = performance.now() + 400 + Math.random() * 400; // client-only cadence delay (UX handoff)
     sfx.lock();
     refresh();
@@ -285,6 +289,20 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   function resolveNow(): void {
     const prev = view;
     const action = lockedAction ?? { type: 'wait' as const };
+    if (session.mode === 'online') {
+      if (actionSent) return;
+      if (!session.isConnected()) {
+        phase = 'planning';
+        lockedAction = null;
+        toast('Reconnecting. Your action was not sent.', 2400);
+        refresh();
+        return;
+      }
+      actionSent = true;
+      session.lock(action);
+      refresh();
+      return;
+    }
     try {
       session.lock(action);
     } catch (e) {
@@ -337,6 +355,11 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
       demoAt += dt;
       return;
     }
+    if (session.mode === 'online' && phase === 'planning') {
+      const deadline = session.getTurnDeadlineMs();
+      const secondsLeft = deadline === null ? null : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (secondsLeft !== lastOnlineSeconds) updateOnlineStatus();
+    }
     if (phase === 'planning') {
       if (deps.demo && now >= demoAt && demoBot) {
         if (demoStage === 0) {
@@ -362,12 +385,28 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
         }
       }
     } else if (phase === 'resolving') {
-      if (now >= phaseEnd) resolveNow();
+      if (session.mode === 'online') {
+        if (now >= phaseEnd) resolveNow();
+      } else if (now >= phaseEnd) resolveNow();
+    } else if (phase === 'waiting') {
+      if (
+        session.mode === 'online' &&
+        !view.self.lockedIn &&
+        session.isConnected() &&
+        session.getRoomPhase() === 'ready' &&
+        session.getTurnDeadlineMs() !== null
+      ) startPlanning();
     } else if (phase === 'reveal') {
       if (now >= phaseEnd) {
         if (view.phase === 'finished') {
           phase = 'done';
           deps.onRoundEnd();
+        } else if (
+          session.mode === 'online' &&
+          (session.getRoomPhase() !== 'ready' || session.getTurnDeadlineMs() === null)
+        ) {
+          phase = 'waiting';
+          refresh();
         } else startPlanning();
       }
     }
@@ -442,6 +481,30 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     }
     b.className = cls;
     b.innerHTML = `${ic}<div><b>${title}</b> <span>${detail}</span></div>`;
+  }
+
+  function updateOnlineStatus(): void {
+    const onlineStatus = $(root, '#onlineStatus');
+    onlineStatus.classList.toggle('hidden', session.mode !== 'online');
+    if (session.mode !== 'online') {
+      lastOnlineSeconds = null;
+      return;
+    }
+    const deadline = session.getTurnDeadlineMs();
+    const secondsLeft = deadline === null ? null : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    const roomPhase = session.getRoomPhase();
+    const error = session.getError();
+    if (!session.isConnected()) onlineStatus.textContent = 'Connection interrupted. Reconnecting…';
+    else if (error) onlineStatus.textContent = error;
+    else if (roomPhase === 'paused') onlineStatus.textContent = 'Match paused while a player reconnects.';
+    else if (phase === 'resolving') onlineStatus.textContent = 'Submitting your action to the server…';
+    else if (phase === 'waiting' && view.self.lockedIn) onlineStatus.textContent = 'Action locked. Waiting for the opponent…';
+    else if (phase === 'waiting' || (roomPhase === 'ready' && deadline === null)) onlineStatus.textContent = 'Server resolving the turn…';
+    else if (phase === 'reveal') onlineStatus.textContent = 'Turn resolved. Preparing the next turn…';
+    else if (secondsLeft !== null) onlineStatus.textContent = `Your action is due in ${secondsLeft}s. Choose an action and Lock In.`;
+    else onlineStatus.textContent = 'Waiting for the server to open the turn…';
+    lastOnlineSeconds = secondsLeft;
+    onlineStatus.classList.toggle('is-error', !session.isConnected() || Boolean(error));
   }
 
   function refresh(): void {
@@ -525,10 +588,61 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     sel.textContent = describe(chosen, v.self.pos);
     sel.classList.toggle('ready', chosen !== null);
     const lock = $<HTMLButtonElement>(root, '#lock');
-    lock.disabled = busy || deps.demo;
-    lock.textContent = phase === 'resolving' ? 'Resolving…' : phase === 'reveal' || phase === 'done' ? 'Locked in' : deps.demo ? 'Demo playing' : 'Lock in';
+    const onlineReady = session.mode !== 'online' ||
+      (session.isConnected() && session.getRoomPhase() === 'ready' && session.getTurnDeadlineMs() !== null && !v.self.lockedIn);
+    lock.disabled = busy || deps.demo || !onlineReady;
+    lock.textContent = phase === 'resolving'
+      ? session.mode === 'online' ? 'Submitting…' : 'Resolving…'
+      : phase === 'waiting' || phase === 'reveal' || phase === 'done'
+        ? 'Locked in'
+        : deps.demo
+          ? 'Demo playing'
+          : 'Lock in';
+
+    updateOnlineStatus();
     updateBanner();
     syncTools();
+  }
+
+  function onSessionUpdate(): void {
+    if (session.mode !== 'online') return;
+    const error = session.getError();
+    if (error && (phase === 'resolving' || (phase === 'waiting' && view.self.lockedIn))) {
+      phase = 'planning';
+      actionSent = false;
+      lockedAction = null;
+      clearSel();
+      toast(error, 2600);
+      refresh();
+      return;
+    }
+
+    const next = session.getView();
+    if (next && (next.turn > view.turn || next.roundNumber !== view.roundNumber || (next.phase === 'finished' && view.phase !== 'finished'))) {
+      const prev = view;
+      view = next;
+      absorb(prev, next, lockedAction);
+      reactToEvents(next);
+      clearSel();
+      actionSent = false;
+      if (next.phase === 'finished') {
+        phase = 'done';
+        refresh();
+        deps.onRoundEnd();
+        return;
+      }
+      phase = 'reveal';
+      phaseEnd = performance.now() + C.revealMs;
+      refresh();
+      return;
+    }
+
+    if (next && next.turn === view.turn && next.roundNumber === view.roundNumber && next.self.lockedIn) {
+      view = next;
+      phase = 'waiting';
+      actionSent = true;
+    }
+    refresh();
   }
 
   function syncTools(): void {
@@ -680,10 +794,17 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   document.addEventListener('visibilitychange', onVisible);
   void keepAwake(true);
 
+  const unsubscribeSession = session.onUpdate(onSessionUpdate);
   absorb(null, view, null);
   if (view.phase === 'finished') {
     phase = 'done';
     queueMicrotask(() => deps.onRoundEnd());
+  } else if (
+    session.mode === 'online' &&
+    (view.self.lockedIn || !session.isConnected() || session.getRoomPhase() !== 'ready' || session.getTurnDeadlineMs() === null)
+  ) {
+    phase = 'waiting';
+    refresh();
   } else startPlanning();
   const interval = window.setInterval(tick, TICK_MS);
   raf = requestAnimationFrame(loop);
@@ -694,6 +815,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     cancelAnimationFrame(raf);
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVisible);
+    unsubscribeSession();
     canvas.removeEventListener('click', onCanvasClick);
     board.destroy();
     void keepAwake(false);

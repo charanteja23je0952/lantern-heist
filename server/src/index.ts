@@ -184,7 +184,11 @@ export async function createLanternServer(options: LanternServerOptions = {}): P
       }
 
       if (msg.type === 'lock') {
-        submitLock(room, seat.playerId, msg.turn, msg.action);
+        if (!submitLock(room, seat.playerId, msg.turn, msg.action)) {
+          sendRoomError(ws, 'action_rejected', 'Action was not accepted. The turn may have expired or already been locked.');
+        } else if (room.pendingActions[seat.playerId] !== undefined) {
+          sendViewToPlayer(room, seat.playerId);
+        }
         return;
       }
 

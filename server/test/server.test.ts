@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { WebSocket } from 'ws';
-import { makeConfig, type ClientMessage, type ServerMessage } from '@lantern-heist/engine';
+import { makeConfig, type ClientMessage, type GuardView, type ServerMessage } from '@lantern-heist/engine';
 import { startMatchInRoom } from '../src/engineLoop.js';
 import { createLanternServer, type LanternServerHandle } from '../src/index.js';
 
@@ -341,6 +341,77 @@ test('only the host can start, both players must be ready, and duplicate start i
     assert.match(duplicate.message, /already started/i);
     assert.equal(c1.messages.filter((message) => message.type === 'match').length, 1);
     assert.equal(c2.messages.filter((message) => message.type === 'match').length, 1);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('one online lock is privately acknowledged and waits for the other player', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 10 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
+    const initial1 = await c1.waitFor('view', (message) => message.view.turn === 1);
+    await c2.waitFor('view', (message) => message.view.turn === 1);
+    const c2ViewCount = c2.messages.filter((message) => message.type === 'view').length;
+
+    c1.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    const acknowledgement = await c1.waitFor(
+      'view',
+      (message) => message.view.turn === 1 && message.view.self.lockedIn === true,
+    );
+    assert.equal(acknowledgement.view.role, initial1.view.role);
+    assert.equal(c1.messages.some((message) => message.type === 'view' && message.view.turn === 2), false);
+    assert.equal(c2.messages.filter((message) => message.type === 'view').length, c2ViewCount);
+    assert.ok(!JSON.stringify(acknowledgement.view).includes('opponentLocked'));
+
+    c1.send({ type: 'lock', turn: 1, action: { type: 'lantern' } });
+    const duplicate = await c1.waitFor('error', (message) => message.code === 'action_rejected');
+    assert.match(duplicate.message, /already been locked/i);
+
+    c2.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    await Promise.all([
+      c1.waitFor('view', (message) => message.view.turn === 2),
+      c2.waitFor('view', (message) => message.view.turn === 2),
+    ]);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+    await srv.close();
+  }
+});
+
+test('a Guard Leap resolves online and its cooldown appears in the Guard view', async () => {
+  const srv = await startTestServer({ turnSeconds: 5, revealMs: 10 });
+  const c1 = await connectClient(srv.port);
+  const c2 = await connectClient(srv.port);
+  try {
+    const created = await createRoom(c1);
+    await joinRoom(c2, created.room);
+    await startMatch(c1, c2);
+    const v1 = await c1.waitFor('view', (message) => message.view.turn === 1);
+    const v2 = await c2.waitFor('view', (message) => message.view.turn === 1);
+    const guardClient = v1.view.role === 'guard' ? c1 : c2;
+    const thiefClient = guardClient === c1 ? c2 : c1;
+    const guardInitial = (guardClient === c1 ? v1.view : v2.view) as GuardView;
+    const destination = guardInitial.guard.leapReachable[0];
+    assert.ok(destination, 'Guard should have at least one valid Leap landing');
+    const dx = Math.sign(destination.x - guardInitial.self.pos.x);
+    const dy = Math.sign(destination.y - guardInitial.self.pos.y);
+    const path = [
+      { x: guardInitial.self.pos.x + dx, y: guardInitial.self.pos.y + dy },
+      destination,
+    ];
+
+    guardClient.send({ type: 'lock', turn: 1, action: { type: 'move', path } });
+    thiefClient.send({ type: 'lock', turn: 1, action: { type: 'wait' } });
+    const guardNext = await guardClient.waitFor('view', (message) => message.view.turn === 2);
+    assert.equal(guardNext.view.role, 'guard');
+    assert.equal((guardNext.view as GuardView).guard.leapReady, false);
+    assert.deepEqual(guardNext.view.self.pos, destination);
   } finally {
     await Promise.all([c1.close(), c2.close()]);
     await srv.close();

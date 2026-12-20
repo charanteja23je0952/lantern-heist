@@ -363,7 +363,8 @@ export type RoomErrorCode =
   | 'rate_limited'
   | 'not_host'
   | 'room_not_ready'
-  | 'match_already_started';
+  | 'match_already_started'
+  | 'action_rejected';
 
 export type RoomPhase =
   | 'waiting_for_opponent'

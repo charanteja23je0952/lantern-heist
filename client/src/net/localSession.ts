@@ -50,6 +50,15 @@ class LocalGameSession implements GameSession {
   isConnected(): boolean {
     return true;
   }
+  getError(): string | null {
+    return null;
+  }
+  getRoomPhase(): null {
+    return null;
+  }
+  getTurnDeadlineMs(): null {
+    return null;
+  }
   close(): void {
     this.listeners.clear();
   }

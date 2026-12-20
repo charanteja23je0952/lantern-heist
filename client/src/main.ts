@@ -131,6 +131,13 @@ function showWaitingRoom(initialError?: string): void {
     initialError,
     onRetry: showCreateRoom,
     onLeave: leaveRoom,
+    onMatchStarted: () => {
+      const online = roomSession;
+      if (!online || !online.getView()) return;
+      session = online;
+      setup = { role: 'thief', botId: 'responder', demo: false };
+      showGame();
+    },
   });
 }
 

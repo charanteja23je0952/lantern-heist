@@ -141,9 +141,11 @@ export interface WaitingRoomDeps {
   initialError?: string;
   onRetry(): void;
   onLeave(): void;
+  onMatchStarted(): void;
 }
 
 export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () => void {
+  let matchRouted = false;
   root.innerHTML = `
   <div class="page screen friend-room waiting-room">
     <button class="link" id="leaveTop">${icon.back(18)} Leave room</button>
@@ -187,6 +189,8 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
     status: null,
     hostPlayerId: null,
     players: [],
+    turnDeadlineMs: null,
+    graceRemainingMs: null,
     connected: false,
     matchStarted: false,
     readyPending: null,
@@ -201,6 +205,11 @@ export function mountWaitingRoom(root: HTMLElement, deps: WaitingRoomDeps): () =
 
   const render = (): void => {
     const state = session?.getRoomState() ?? defaultState;
+    if (!matchRouted && session && state.matchStarted && session.getView()) {
+      matchRouted = true;
+      deps.onMatchStarted();
+      return;
+    }
     codeEl.textContent = state.roomCode ?? '------';
     copyButton.disabled = !state.roomCode;
 

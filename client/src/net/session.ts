@@ -1,4 +1,4 @@
-import type { Action, MatchState, ReplayPayload, View } from '@lantern-heist/engine';
+import type { Action, MatchState, ReplayPayload, RoomPhase, View } from '@lantern-heist/engine';
 
 /** One interface for vs-bot, demo and online play, so the screens do not care which it is. */
 export interface GameSession {
@@ -15,5 +15,11 @@ export interface GameSession {
   onUpdate(cb: () => void): () => void;
   /** Online only: connection state for the "reconnecting" notice. */
   isConnected(): boolean;
+  /** Latest server error, if any. Local sessions have no transport errors. */
+  getError(): string | null;
+  /** Online room phase; null for local sessions. */
+  getRoomPhase(): RoomPhase | null;
+  /** Absolute server turn deadline; null while no turn is accepting actions. */
+  getTurnDeadlineMs(): number | null;
   close(): void;
 }

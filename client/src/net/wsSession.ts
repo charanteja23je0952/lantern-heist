@@ -31,6 +31,8 @@ export interface RoomSessionState {
   readonly status: RoomPhase | null;
   readonly hostPlayerId: PlayerId | null;
   readonly players: readonly RoomPlayerStatus[];
+  readonly turnDeadlineMs: number | null;
+  readonly graceRemainingMs: number | null;
   readonly connected: boolean;
   readonly matchStarted: boolean;
   readonly readyPending: boolean | null;
@@ -48,6 +50,8 @@ export class WsSession implements GameSession {
   private roomStatus: RoomPhase | null = null;
   private hostPlayerId: PlayerId | null = null;
   private players: readonly RoomPlayerStatus[] = [];
+  private turnDeadlineMs: number | null = null;
+  private graceRemainingMs: number | null = null;
   private matchStarted = false;
   private readyPending: boolean | null = null;
   private startPending = false;
@@ -135,6 +139,8 @@ export class WsSession implements GameSession {
           this.roomStatus = message.status;
           this.hostPlayerId = message.hostPlayerId;
           this.players = message.players;
+          this.turnDeadlineMs = message.turnDeadlineMs ?? null;
+          this.graceRemainingMs = message.graceRemainingMs ?? null;
           this.error = null;
           if (this.readyPending !== null) {
             const ownStatus = this.players.find((player) => player.playerId === this.playerId);
@@ -190,12 +196,24 @@ export class WsSession implements GameSession {
       status: this.roomStatus,
       hostPlayerId: this.hostPlayerId,
       players: this.players,
+      turnDeadlineMs: this.turnDeadlineMs,
+      graceRemainingMs: this.graceRemainingMs,
       connected: this.connected,
       matchStarted: this.matchStarted,
       readyPending: this.readyPending,
       startPending: this.startPending,
       error: this.error,
     };
+  }
+
+  getError(): string | null {
+    return this.error?.message ?? null;
+  }
+  getRoomPhase(): RoomPhase | null {
+    return this.roomStatus;
+  }
+  getTurnDeadlineMs(): number | null {
+    return this.turnDeadlineMs;
   }
 
   getView(): View | null {
@@ -208,7 +226,8 @@ export class WsSession implements GameSession {
     return this.replay;
   }
   lock(action: Action): void {
-    if (!this.view || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.view || this.view.self.lockedIn || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.error = null;
     const message: ClientMessage = { type: 'lock', turn: this.view.turn, action };
     this.ws.send(JSON.stringify(message));
   }

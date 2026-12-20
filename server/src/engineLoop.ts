@@ -13,6 +13,7 @@ import {
   type ReplayPayload,
   type Role,
   type ServerMessage,
+  type View,
 } from '@lantern-heist/engine';
 import {
   clearGraceTimers,
@@ -89,7 +90,11 @@ export function sendViewToPlayer(room: RoomState, playerId: PlayerId): void {
   const round = room.round;
   const seat = room.seats[playerId];
   if (!round || !seat) return;
-  const view = viewFor(round, roleOf(round, playerId), room.config);
+  const sanitized = viewFor(round, roleOf(round, playerId), room.config);
+  const view: View = {
+    ...sanitized,
+    self: { ...sanitized.self, lockedIn: room.pendingActions[playerId] !== undefined },
+  };
   sendMessage(seat.ws, { type: 'view', view });
 }
 
