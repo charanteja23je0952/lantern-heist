@@ -390,6 +390,8 @@ test('Guard footprints prune possible tiles by BFS distance age * thiefSpeed', (
     guard: {
       earlyPing: null,
       footprints: [{ pos: { x: 5, y: 7 }, age: 2 }],
+      leapReady: true,
+      leapReachable: [],
     },
   };
 
@@ -434,7 +436,7 @@ test('Guard gracefully falls back without NaN when hard constraints contradict s
   });
   const v2: GuardView = {
     ...guardView(s2),
-    guard: { earlyPing: 8, footprints: [] },
+    guard: { earlyPing: 8, footprints: [], leapReady: true, leapReachable: [] },
   };
   belief.update(v2, memory);
   assertNormalized(belief);
@@ -453,7 +455,7 @@ test('Guard gracefully falls back without NaN when hard constraints contradict s
 // Thief belief
 // ---------------------------------------------------------------------------
 
-test('Thief Turn 1 init is point mass at centre and diffuses across 0..guardSpeed steps', () => {
+test('Thief Turn 1 init is point mass at centre and diffuses across one Guard turn (walk or Leap)', () => {
   const memory = new FogMemory();
   const belief = new BeliefState();
   const centre = { x: DEFAULT_CONFIG.centre, y: DEFAULT_CONFIG.centre };
@@ -463,15 +465,25 @@ test('Thief Turn 1 init is point mass at centre and diffuses across 0..guardSpee
   assert.deepEqual(belief.supportCoords(), [centre]);
   assert.equal(belief.probAt(centre), 1);
 
-  // Turn 2: Guard can be anywhere within 0..2 steps of (7, 7) -> 1 + 4 + 8 = 13 tiles.
+  // Turn 2: one Guard turn from (7, 7) — stay, 4 walk steps, or 4 Leap
+  // landings (Leap armed on the alternating model) -> 1 + 4 + 4 = 9 tiles.
   belief.update(thiefView(makeState({ turn: 2, thiefPos: { x: 0, y: 0 }, guardPos: centre })), memory);
   assertNormalized(belief);
   const support = belief.supportCoords();
-  assert.equal(support.length, 13);
+  assert.equal(support.length, 9);
   for (const c of support) {
-    assert.ok(manhattan(c, centre) <= DEFAULT_CONFIG.guardSpeed);
-    assert.ok(Math.abs(belief.probAt(c) - 1 / 13) < EPS);
+    const d = manhattan(c, centre);
+    assert.ok(d <= DEFAULT_CONFIG.guardLeapDistance, `tile (${c.x},${c.y}) too far`);
+    assert.ok(Math.abs(belief.probAt(c) - 1 / 9) < EPS);
   }
+  // Leap landings are exactly 2 straight tiles away.
+  assert.ok(at(support, { x: 5, y: 7 }));
+  assert.ok(at(support, { x: 9, y: 7 }));
+  assert.ok(at(support, { x: 7, y: 5 }));
+  assert.ok(at(support, { x: 7, y: 9 }));
+  // Diagonal tiles at distance 2 are NOT reachable in one Guard turn.
+  assert.equal(at(support, { x: 5, y: 5 }), false);
+  assert.equal(at(support, { x: 6, y: 6 }), false);
 });
 
 test('Thief silence zeroes tiles within footstepRadius and visibleTiles', () => {
@@ -634,8 +646,8 @@ test('Thief persists heardTurn and gracefully recovers from contradiction withou
   belief.update(v2, memory);
   assert.equal(belief.heardTurn, 2);
   assertNormalized(belief);
-  // Recovered to unpruned 0..2 step diffusion from (7, 7).
-  assert.equal(belief.supportCoords().length, 13);
+  // Recovered to unpruned one-turn Guard diffusion from (7, 7): 9 tiles.
+  assert.equal(belief.supportCoords().length, 9);
 
   // Subsequent turn without heard flag keeps heardTurn persisted.
   const v3 = thiefView(makeState({ turn: 3, thiefPos: { x: 0, y: 0 }, guardPos: { x: 7, y: 7 } }));

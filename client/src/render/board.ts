@@ -244,6 +244,62 @@ export class Board {
     }
     ctx.restore();
 
+    // Guard Leap landing tiles: cyan trail with chevrons and a diamond marker
+    if (view.role === 'guard' && view.guard.leapReady) {
+      const cx = view.self.pos.x + 0.5;
+      const cy = view.self.pos.y + 0.5;
+      for (const r of view.guard.leapReachable) {
+        const tx = r.x + 0.5;
+        const ty = r.y + 0.5;
+        const sel = s.selected !== null && s.selected.x === r.x && s.selected.y === r.y;
+        const dx = tx - cx;
+        const dy = ty - cy;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len;
+        const uy = dy / len;
+        const pxn = -uy;
+        const pyn = ux;
+        const alpha = sel ? 0.9 : 0.55;
+
+        ctx.strokeStyle = `rgba(110,200,255,${alpha})`;
+        ctx.lineWidth = px(2);
+        ctx.setLineDash([px(3), px(5)]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // two chevrons along the leap line
+        ctx.strokeStyle = `rgba(160,230,255,${alpha})`;
+        ctx.lineWidth = px(2.6);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const f of [0.38, 0.68]) {
+          const bx = cx + dx * f;
+          const by = cy + dy * f;
+          ctx.beginPath();
+          ctx.moveTo(bx - ux * 0.16 + pxn * 0.15, by - uy * 0.16 + pyn * 0.15);
+          ctx.lineTo(bx + ux * 0.12, by + uy * 0.12);
+          ctx.lineTo(bx - ux * 0.16 - pxn * 0.15, by - uy * 0.16 - pyn * 0.15);
+          ctx.stroke();
+        }
+
+        // landing diamond
+        ctx.fillStyle = `rgba(110,200,255,${sel ? 0.45 : 0.28})`;
+        ctx.strokeStyle = sel ? '#e2f7ff' : '#6ec8ff';
+        ctx.lineWidth = px(sel ? 3 : 2);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 0.3);
+        ctx.lineTo(tx + 0.3, ty);
+        ctx.lineTo(tx, ty + 0.3);
+        ctx.lineTo(tx - 0.3, ty);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     // planned guard path (2 steps)
     if (s.plannedPath.length > 1) {
       ctx.strokeStyle = 'rgba(255,226,160,0.9)';
@@ -336,7 +392,11 @@ export class Board {
     const oppKind = view.role === 'thief' ? 'guard' : 'thief';
     if (!view.opponent && s.ghost) {
       const ago = Math.max(1, view.turn - s.ghost.seenTurn);
-      const speed = view.role === 'guard' ? DEFAULT_CONFIG.thiefSpeed : DEFAULT_CONFIG.guardSpeed;
+      // The Guard's effective pace is ~1.5 tiles/turn with Leap alternating.
+      const speed =
+        view.role === 'guard'
+          ? DEFAULT_CONFIG.thiefSpeed
+          : (DEFAULT_CONFIG.guardSpeed + DEFAULT_CONFIG.guardLeapDistance) / 2;
       const reach = Math.min(0.85 + speed * ago * 0.55, 3.4);
       const fade = Math.max(0.35, 1 - ago * 0.07);
       const gx = s.ghost.pos.x + 0.5;
@@ -368,7 +428,16 @@ export class Board {
         ctx.stroke();
       }
       hero(ctx, ox, oy, oppKind);
-      pill(ctx, ox, oy + 0.72, oppKind === 'thief' ? 'Thief' : 'Guard', { fg: '#ffd7d7', border: 'rgba(232,99,106,0.7)' });
+      const foeLeap =
+        oppKind === 'guard' && o.leapReady !== undefined
+          ? o.leapReady
+            ? ' · Leap ready'
+            : ' · Leap recovering'
+          : '';
+      pill(ctx, ox, oy + 0.72, (oppKind === 'thief' ? 'Thief' : 'Guard') + foeLeap, {
+        fg: '#ffd7d7',
+        border: 'rgba(232,99,106,0.7)',
+      });
     }
 
     // you, plus a faint preview of where you chose to go
@@ -379,6 +448,15 @@ export class Board {
     ctx.ellipse(mcx, mcy + 0.4, 0.26, 0.07, 0, 0, Math.PI * 2);
     ctx.fill();
     hero(ctx, mcx, mcy, view.role);
+
+    // Leap status beside the Guard (text + colour, not colour alone)
+    if (view.role === 'guard' && view.phase === 'active') {
+      pill(ctx, mcx, mcy - 0.78, view.guard.leapReady ? 'LEAP READY' : 'LEAP · RECOVERING', {
+        fg: view.guard.leapReady ? '#d8f4ff' : '#c9d4ea',
+        border: view.guard.leapReady ? 'rgba(110,200,255,0.8)' : 'rgba(150,165,190,0.6)',
+        size: 0.2,
+      });
+    }
 
     ctx.restore(); // leave tile space
 

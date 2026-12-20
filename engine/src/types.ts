@@ -28,8 +28,10 @@ export interface Coord {
 // ---------------------------------------------------------------------------
 
 /**
- * Thief: a path of exactly 1 step. Guard: a path of 1 or 2 steps.
- * Each step goes to an open tile next to the previous one (A2). The path excludes the start tile.
+ * Thief: a path of exactly 1 step. Guard: a path of 1..guardSpeed walking
+ * steps, or exactly guardLeapDistance steps in one straight orthogonal
+ * direction for a Leap (only while Leap is ready). Each step goes to an open
+ * tile next to the previous one (A2). The path excludes the start tile.
  */
 export interface MoveAction {
   readonly type: 'move';
@@ -171,6 +173,8 @@ export interface GameState {
   readonly pendingDecoys: readonly PendingDecoy[];
   readonly footprints: readonly FootprintState[];
   readonly earlyPingSent: boolean;
+  /** Guard Leap availability for the current turn. True at the start of every round. */
+  readonly guardLeapReady: boolean;
   readonly history: readonly TurnRecord[];
   readonly result: RoundResult | null;
 }
@@ -193,6 +197,8 @@ export interface ChestPin {
 export interface VisibleOpponent {
   readonly pos: Coord;
   readonly revealedBy: 'vision' | 'lantern';
+  /** Guard only: whether Leap is ready this turn. Present only on the Thief's view while the Guard is visible. */
+  readonly leapReady?: boolean;
 }
 
 /** Identical for real and fake alarms (AL8). No flag, no id, no trigger turn. */
@@ -270,6 +276,10 @@ export interface GuardOnly {
   readonly earlyPing: Sector | null;
   /** Empty unless FOOTPRINTS_ON (S6). */
   readonly footprints: readonly VisibleFootprint[];
+  /** Whether the Guard can Leap this turn (false during the one-turn recovery). */
+  readonly leapReady: boolean;
+  /** Legal Leap landing tiles this turn (empty while recovering or when finished). */
+  readonly leapReachable: readonly Coord[];
 }
 
 export interface ThiefView extends ViewBase {

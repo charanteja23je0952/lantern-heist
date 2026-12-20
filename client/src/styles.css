@@ -109,6 +109,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chip.empty { color: var(--muted); border-style: dashed; }
 .chip.real { border-color: var(--accent); color: var(--accent); }
 .chip.decoy { border-color: #5a78b0; color: #bcd4ff; }
+.chip.leap.ready, .chip.leapfoe.ready { border-color: #46c8e8; color: #bfeaff; }
+.chip.leap:not(.ready), .chip.leapfoe:not(.ready) { color: var(--muted); border-style: dashed; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .act {
   position: relative; min-height: 54px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card);

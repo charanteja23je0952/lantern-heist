@@ -1,6 +1,6 @@
 # Contract between engine (A) and client (B)
 
-Source of truth: `engine/src/types.ts` and `engine/src/config.ts`, built from Rules Spec v3.1.
+Source of truth: `engine/src/types.ts` and `engine/src/config.ts`, built from Rules Spec v3.2.
 Do not change either file without telling the other person first.
 
 ## The one rule
@@ -12,12 +12,13 @@ Only a `View` crosses to the client or a bot. Never `GameState`, `AlarmState`, `
 - `chests` are plain pins (always known). They carry no pick progress.
 - `alarms` are `{chest, status, turnsLeft}`. Real and fake alarms look identical. The Thief's private labels are in `view.thief.alarmLabels`.
 - `events` list what the player may know happened last turn: their own action, the opponent's lantern glow, an alarm trigger or refresh (flash the banner), an alarm cleared. Use them for the reveal pause. They never include the opponent's action or path.
-- `reachable` are the tiles the player can move to this turn, for tap-to-move highlights (Thief: 1 step; Guard: 1 or 2 steps).
-- `opponent` is set only when the opponent is in vision or raised a lantern this turn.
+- `reachable` are the tiles the player can WALK to this turn, for tap-to-move highlights (both roles: 1 step). Guard Leap landings are separate, in `view.guard.leapReachable` (Guard view only, empty while recovering).
+- `view.guard.leapReady` / `view.guard.leapReachable`: the Guard's Leap status and landing tiles (cyan diamonds on the board).
+- `opponent` is set only when the opponent is in vision or raised a lantern this turn. For the Thief it may carry `leapReady` — the Guard's Leap status — and only while the Guard is visible.
 - Draw the whole 15 by 15 board. The Thief lantern radius is 7, so a smaller camera would clip it.
 
 ## Actions (one per turn)
-`move` (a path of 1 step for the Thief, 1 or 2 for the Guard), `pick` (Thief, needs a chest next to you), `lantern`, `decoy` (Thief, names a chest), `wait`.
+`move` (a path of 1 step for both roles; for the Guard a straight 2-step path is a Leap — only valid while `view.guard.leapReady`), `pick` (Thief, needs a chest next to you), `lantern`, `decoy` (Thief, names a chest), `wait`.
 A lantern turn does not move you. A decoy is only an alarm trigger, so there are no decoy objects on the map.
 
 ## Sessions
@@ -73,6 +74,8 @@ The initial UI should use:
 - `earlyPingTurn`
 - `thiefSpeed`
 - `guardSpeed`
+- `guardLeapDistance`
+- `guardLeapCooldownTurns`
 - `pickTurns`
 
 The engine remains the source of truth for all gameplay rules.

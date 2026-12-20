@@ -1,5 +1,6 @@
 import {
   DEFAULT_CONFIG,
+  leapDestinations,
   manhattan,
   type Action,
   type ChestId,
@@ -32,53 +33,53 @@ const STEPS_Y = [-1, 0, 1, 0] as const;
 
 /**
  * Exact probability under `belief` that the Guard can end within `catchRadius`
- * of `pos` after moving `0..guardSpeed` walkable steps this turn.
+ * of `pos` after one turn of movement: wait, walk one step, or — when
+ * `leapReady` — Leap `guardLeapDistance` tiles in a straight line. Leap is
+ * symmetric, so the tiles that can Leap onto a catch tile are exactly its
+ * Leap destinations; a hidden Guard is assumed Leap-ready (conservative).
  */
-export function guardCatchDanger(belief: BeliefState, pos: Coord, memory: FogMemory): number {
+export function guardCatchDanger(
+  belief: BeliefState,
+  pos: Coord,
+  memory: FogMemory,
+  leapReady = true,
+): number {
   const size = belief.gridSize;
   const radius = DEFAULT_CONFIG.catchRadius;
-  const maxSteps = DEFAULT_CONFIG.guardSpeed;
-  const dist = new Int16Array(belief.cellCount).fill(-1);
-  const queue = new Int32Array(belief.cellCount);
-  let head = 0;
-  let tail = 0;
+  const leap = DEFAULT_CONFIG.guardLeapDistance;
+  const dangerous = new Set<number>();
 
   const minX = Math.max(0, pos.x - radius);
   const maxX = Math.min(size - 1, pos.x + radius);
   const minY = Math.max(0, pos.y - radius);
   const maxY = Math.min(size - 1, pos.y + radius);
 
+  // Guard end tiles within catchRadius of pos; invert one Guard turn to find
+  // every start tile that can reach them: stay, walk in, or Leap in.
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
       if (Math.abs(x - pos.x) + Math.abs(y - pos.y) > radius) continue;
       if (!memory.walkable({ x, y })) continue;
-      const i = y * size + x;
-      dist[i] = 0;
-      queue[tail++] = i;
+      const ci = y * size + x;
+      dangerous.add(ci);
+      for (let k = 0; k < 4; k++) {
+        const nx = x + STEPS_X[k]!;
+        const ny = y + STEPS_Y[k]!;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        if (memory.walkable({ x: nx, y: ny })) dangerous.add(ny * size + nx);
+      }
+      if (leapReady) {
+        for (const d of leapDestinations({ x, y }, leap, (c) => memory.walkable(c))) {
+          dangerous.add(d.y * size + d.x);
+        }
+      }
     }
   }
 
   let danger = 0;
-  while (head < tail) {
-    const cur = queue[head++]!;
-    if (belief.possible[cur] === 1) {
-      danger += belief.belief[cur]!;
-    }
-    const d = dist[cur]!;
-    if (d >= maxSteps) continue;
-    const cx = cur % size;
-    const cy = (cur - cx) / size;
-    for (let k = 0; k < 4; k++) {
-      const nx = cx + STEPS_X[k]!;
-      const ny = cy + STEPS_Y[k]!;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-      const ni = ny * size + nx;
-      if (dist[ni] !== -1 || !memory.walkable({ x: nx, y: ny })) continue;
-      dist[ni] = d + 1;
-      queue[tail++] = ni;
-    }
+  for (const i of dangerous) {
+    if (belief.possible[i] === 1) danger += belief.belief[i]!;
   }
-
   return Math.min(1, Math.max(0, danger));
 }
 
@@ -151,7 +152,7 @@ function evadeAction(
   for (const dest of candidates) {
     if (manhattan(view.self.pos, dest) !== DEFAULT_CONFIG.thiefSpeed) continue;
     const expDist = belief.expectedDistTo(dest);
-    const destDanger = guardCatchDanger(belief, dest, memory);
+    const destDanger = guardCatchDanger(belief, dest, memory, view.opponent?.leapReady ?? true);
 
     // Light bonus toward keeping pressure on non-target chests when safe.
     let chestPull = 0;
@@ -347,7 +348,7 @@ export function createThiefBrain(
         return { type: 'pick', chest: chest.id };
       }
 
-      const danger = guardCatchDanger(belief, thiefView.self.pos, memory);
+      const danger = guardCatchDanger(belief, thiefView.self.pos, memory, thiefView.opponent?.leapReady ?? true);
       if (danger <= 0) {
         return { type: 'pick', chest: chest.id };
       }

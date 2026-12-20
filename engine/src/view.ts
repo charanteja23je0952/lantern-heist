@@ -11,6 +11,7 @@
  */
 
 import { DEFAULT_CONFIG, type GameConfig } from './config.js';
+import { isWalkable, leapDestinations } from './pathing.js';
 import {
   compareChestIds,
   compareCoords,
@@ -125,6 +126,9 @@ export function viewFor(state: GameState, role: Role, config: GameConfig = DEFAU
     ? {
         pos: { x: oppPlayer.pos.x, y: oppPlayer.pos.y },
         revealedBy: oppGlow ? 'lantern' : 'vision',
+        // The Thief may see whether the Guard's Leap is ready while the Guard
+        // is visible; hidden Guards expose nothing (V-rules).
+        ...(role === 'thief' ? { leapReady: state.guardLeapReady } : {}),
       }
     : null;
 
@@ -207,6 +211,10 @@ export function viewFor(state: GameState, role: Role, config: GameConfig = DEFAU
     guard: {
       earlyPing: isPingTurn ? sectorOf(state.players.thief.pos, config.gridSize) : null,
       footprints,
+      leapReady: state.guardLeapReady,
+      leapReachable: state.guardLeapReady
+        ? leapDestinations(selfPlayer.pos, config.guardLeapDistance, (c) => isWalkable(state.tiles, c))
+        : [],
     },
   };
   return view;

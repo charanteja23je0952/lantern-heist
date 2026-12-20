@@ -12,6 +12,7 @@ import { createLocalSession } from '@lantern-heist/bots';
 import {
   DEFAULT_CONFIG,
   createRng,
+  leapPathForMove,
   manhattan,
   pathForMove,
   type Action,
@@ -63,6 +64,15 @@ function randomHumanAction(view: View, rng: Rng): Action {
     if (path !== null && path.length > 0) {
       options.push({ type: 'move', path });
       break;
+    }
+  }
+  if (view.role === 'guard' && view.guard.leapReady) {
+    for (const target of rng.shuffle(view.guard.leapReachable)) {
+      const leap = leapPathForMove(view, target, DEFAULT_CONFIG.guardLeapDistance);
+      if (leap !== null) {
+        options.push({ type: 'move', path: leap });
+        break;
+      }
     }
   }
   return rng.pick(options);

@@ -1,5 +1,21 @@
-# Lantern Heist: Rules Spec v3.1
-> Revised from Rules Spec v3. Date: 17 Dec 2026. Status: frozen for the build. Later changes come only from the balance test, one constant at a time, and each change bumps `CONFIG_VERSION`.
+# Lantern Heist: Rules Spec v3.2
+> Revised from Rules Spec v3.1. Status: frozen for the build. Later changes come only from the balance test, one constant at a time, and each change bumps `CONFIG_VERSION`.
+
+## 0. What changed from v3.1
+ Topic              v3.1                              v3.2                        Why
+
+ Guard movement     `GUARD_SPEED` 2 tiles per Move    `GUARD_SPEED` 1 tile per    Give the Guard a
+                    (a 1-or-2-step path)              Move, plus a Leap: a        simple, readable
+                                                       2-tile straight move       special instead of a
+                                                       once every other turn      permanently faster
+                                                       (1.5 tiles/turn pace)      walk
+
+ `M7` catch reach    cp(P) <= 3 x `GUARD_SPEED`       One pick approach per      Leap-aware reach is
+                    for every pick square             chest must be catchable    state-dependent; the
+                                                       within `PICK_TURNS`-1     same pick square must
+                                                       informed turns from BOTH   work whether the Guard
+                                                       Leap cooldown states       starts ready or
+                                                                                   recovering
 
 ## 1. What changed from v3
  Topic         v3                          v3.1                        Why
@@ -90,7 +106,12 @@
 
  `THIEF_SPEED`       1            Squares per Move
 
- `GUARD_SPEED`       2            Squares per Move
+ `GUARD_SPEED`       1            Squares per Move (normal walking only)
+
+ `GUARD_LEAP_DIST`   2            Tiles a Leap covers in one straight line
+
+ `GUARD_LEAP_CD`     1            Recovery turns after a Leap (Leap ready
+                                again on the turn after the recovery turn)
 
  `VISION_BASE`       2            Normal vision radius, both roles
 
@@ -175,10 +196,16 @@ ID     Rule
  `M7`       Catch-path rule. For a pick square P, cp(P) is the
           path distance from the centre to the nearest open
           tile within grid distance 1 of P (P included).
-          Required: cp(P) is at most 3 x `GUARD_SPEED` (6)
-          for every pick square, and for each chest the
-          smallest cp(P) is at least 3. Otherwise the map is
-          rejected.
+          Required: for each chest, at least one pick square P
+          has a catch tile q (within grid distance 1 of P, P
+          included) that the Guard can reach from the centre
+          within `PICK_TURNS` - 1 Leap-aware turns — evaluated
+          from BOTH cooldown states (Leap ready and Leap
+          recovering; the catch tile may differ between the
+          two states but the pick square must be the same).
+          Other pick squares need not be catchable. Each
+          chest's smallest cp(P) must still be at least 3.
+          Otherwise the map is rejected.
 
  `M8`       The same seed always produces the same map. The
           seed and `CONFIG_VERSION` are stored with every
@@ -212,8 +239,22 @@ Each player takes exactly one action per turn.
 ### Guard actions
  Action            Rule                                                   Limit
 
- Move              A path of 1 or 2 steps, each to an open tile next to   None
-                   the previous one
+ Move              A path of `GUARD_SPEED` (1) step to an open tile     None
+                   next to you — normal walking
+
+ Leap (a Move)     While Leap is ready, a Move path of                   Once per
+                   `GUARD_LEAP_DIST` (2) steps in ONE straight           `GUARD_LEAP_CD`
+                   orthogonal direction (north, south, east or          recovery cycle
+                   west — no turning, no diagonals). Every tile on
+                   the path, midpoint included, must be open: Leap
+                   cannot pass through or land on rocks, trees or
+                   chests. While recovering, a 2-step path is
+                   invalid and becomes Wait. Walking, Lantern and
+                   Wait never consume readiness; any completed
+                   turn while recovering restores it, so Leap is
+                   ready again on the turn after the recovery turn.
+                   Every round starts with Leap ready. Leap is still
+                   a `move` action — the server sees a 2-step path.
 
  Raise lantern     Radius `LANTERN_GUARD` this turn. Your exact tile        `GUARD_LANTERNS`
                    glows on the Thief’s screen
@@ -367,11 +408,12 @@ Each player takes exactly one action per turn.
       step 5).
  • A Thief who completes the 4th pick on turn 30 wins (step 5 comes before step 8).
  • A Guard who catches on turn 30 wins by catch, not timeout.
- • After an alarm on turn t, the Guard has 3 informed moves (6 steps) and needs a catch
-      tile within that reach. `M7` guarantees one exists for every pick square, with zero slack
-      at the hardest squares. A Guard who also guessed the chest correctly on the first
-      picking turn (a blind move) can cover 8 steps. The balance test must confirm the Thief
-      is not hopeless.
+ • After an alarm on turn t, the Guard has 3 informed moves and needs a
+      catch tile within Leap-aware reach (about 1.5 tiles per turn). `M7`
+      guarantees one exists for every chest in both cooldown states. A Guard
+      who also guessed the chest correctly on the first picking turn (a blind
+      move) can cover more. The balance test must confirm the Thief is not
+      hopeless.
 
 ## 9. Round, match and tiebreak
  ID       Rule
@@ -423,7 +465,10 @@ ID   Rule
      opponent’s position only under `S2`, a glow, chest
      pins, alarms (chest, status, turnsLeft), footsteps
      (Thief), footprints if on (Guard), the early ping, own
-     pick progress (Thief), and opponent connection
+     pick progress (Thief), the Guard’s own Leap readiness
+     and Leap landings (Guard view only), the Guard’s Leap
+     readiness on `opponent` only while the Guard is visible
+     to the Thief (S2), and opponent connection
      status.
 
 `V3`   Before the round ends, a view must never contain:

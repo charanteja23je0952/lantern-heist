@@ -4,6 +4,7 @@ import { chestPositions, LAYOUTS, TRANSFORMS } from '../src/layouts.js';
 import {
   bfsDistances,
   gridDistance,
+  guardTurnDistances,
   isWalkable,
   neighbours,
   type TileGrid,
@@ -13,7 +14,6 @@ import { DEFAULT_CONFIG } from '../src/config.js';
 
 const GRID = DEFAULT_CONFIG.gridSize;
 const CENTRE: Coord = { x: DEFAULT_CONFIG.centre, y: DEFAULT_CONFIG.centre };
-const GUARD_REACH = 3 * DEFAULT_CONFIG.guardSpeed; // M7: cp(P) <= 6
 
 const key = (c: Coord) => `${c.x},${c.y}`;
 
@@ -35,34 +35,53 @@ function pickSquares(grid: TileGrid, chest: Coord): Coord[] {
 /**
  * M7 catch-path check for one chest layout on an obstacle-free map:
  * cp(P) = path distance from the centre to the nearest open tile within grid
- * distance 1 of P (P included). Every cp(P) must be <= GUARD_REACH, and each
- * chest's smallest cp(P) must be >= 3.
+ * distance 1 of P (P included). Each chest's smallest cp(P) must be >= 3, and
+ * at least one pick square must have a catch tile reachable within
+ * pickTurns - 1 Leap-aware turns from BOTH cooldown states.
  */
-function checkM7(grid: TileGrid, chests: readonly Coord[]): { minCp: number; maxCp: number } {
+function checkM7(grid: TileGrid, chests: readonly Coord[]): { minCp: number; catchable: boolean } {
   const fromCentre = bfsDistances(grid, CENTRE);
+  const budget = DEFAULT_CONFIG.pickTurns - 1;
+  const walkable = (c: Coord) => isWalkable(grid, c);
+  const turnDistReady = guardTurnDistances(walkable, CENTRE, DEFAULT_CONFIG.guardLeapDistance, DEFAULT_CONFIG.guardLeapCooldownTurns, 0);
+  const turnDistRecovering = guardTurnDistances(
+    walkable,
+    CENTRE,
+    DEFAULT_CONFIG.guardLeapDistance,
+    DEFAULT_CONFIG.guardLeapCooldownTurns,
+    DEFAULT_CONFIG.guardLeapCooldownTurns,
+  );
   let minCp = Number.POSITIVE_INFINITY;
-  let maxCp = 0;
+  let catchable = false;
   for (const chest of chests) {
     const squares = pickSquares(grid, chest);
     assert.ok(squares.length >= 3, `chest at ${key(chest)} has ${squares.length} pick squares`);
     let chestMin = Number.POSITIVE_INFINITY;
+    let chestCatchable = false;
     for (const p of squares) {
       // Open tiles within grid distance 1 of P (P included).
       const candidates = neighbours(p).concat([p]);
       let cp = Number.POSITIVE_INFINITY;
+      let readyOk = false;
+      let recoveringOk = false;
       for (const q of candidates) {
         if (!isWalkable(grid, q)) continue;
         const d = fromCentre.at(q);
         if (d >= 0 && d < cp) cp = d;
+        const tReady = turnDistReady.at(q);
+        if (tReady >= 0 && tReady <= budget) readyOk = true;
+        const tRec = turnDistRecovering.at(q);
+        if (tRec >= 0 && tRec <= budget) recoveringOk = true;
       }
-      assert.ok(cp <= GUARD_REACH, `cp(${key(p)}) = ${cp} > ${GUARD_REACH}`);
+      if (readyOk && recoveringOk) chestCatchable = true;
       if (cp < chestMin) chestMin = cp;
-      if (cp > maxCp) maxCp = cp;
     }
+    assert.ok(chestCatchable, `chest at ${key(chest)} has no catchable pick approach`);
     assert.ok(chestMin >= 3, `chest at ${key(chest)} has min cp ${chestMin} < 3`);
+    catchable = catchable || chestCatchable;
     if (chestMin < minCp) minCp = chestMin;
   }
-  return { minCp, maxCp };
+  return { minCp, catchable };
 }
 
 test('there are at least 3 hand-made layouts (M3)', () => {
@@ -109,8 +128,8 @@ test('every layout passes M7 under all 8 transforms on an empty map', () => {
     for (let t = 0; t < TRANSFORMS.length; t++) {
       const chests = chestPositions(l, t, CENTRE);
       const grid = emptyMapWithChests(chests);
-      const { minCp, maxCp } = checkM7(grid, chests);
-      assert.ok(minCp >= 3 && maxCp <= GUARD_REACH);
+      const { minCp, catchable } = checkM7(grid, chests);
+      assert.ok(minCp >= 3 && catchable);
     }
   }
 });

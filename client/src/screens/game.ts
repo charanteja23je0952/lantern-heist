@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG as C, isNextTo, pathForMove } from '@lantern-heist/engine';
+import { DEFAULT_CONFIG as C, isNextTo, leapPathForMove, pathForMove } from '@lantern-heist/engine';
 import type { Action, ChestId, Coord, Sector, TileType, View } from '@lantern-heist/engine';
 import { createBot } from '@lantern-heist/bots';
 import type { Bot } from '@lantern-heist/bots';
@@ -16,7 +16,7 @@ export interface GameDeps {
   session: GameSession;
   /** Demo mode: a bot plays the human side, rounds advance by themselves. */
   demo: boolean;
-  /** True while the help overlay is open: the timer pauses and keys are ignored. */
+  /** True while the help overlay is open: phase timers pause and keys are ignored. */
   isPaused(): boolean;
   onHelp(): void;
   onRoundEnd(): void;
@@ -52,6 +52,10 @@ function describe(a: Action | null, from: Coord): string {
         prev = p;
         return d;
       });
+      // A Guard path of exactly guardLeapDistance straight steps is a Leap.
+      if (a.path.length === C.guardLeapDistance && names.length === C.guardLeapDistance) {
+        return `Leap ${names[0]}`;
+      }
       return `Move ${names.join(', then ')}`;
     }
     case 'pick': return `Pick the lock at chest ${a.chest}`;
@@ -85,7 +89,6 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
         <button class="iconbtn" id="hlp" aria-label="How to play">${icon.help(20)}</button>
       </div>
     </div>
-    <div class="timer" id="timer"><div class="track"><div class="fill" id="fill"></div></div><span class="secs" id="secs"></span></div>
     <div class="banner" id="banner" role="status" aria-live="polite"></div>
     <div class="board-wrap board" id="bw"><canvas id="cv" role="img"></canvas></div>
     <div class="chips" id="chips"></div>
@@ -109,16 +112,12 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   let decoyOpen = false;
   let lockedAction: Action | null = null;
 
-  // clock (performance.now ms). All phase deadlines shift while the help overlay is open.
-  let deadline: number | null = null; // planning timer
+  // clock (performance.now ms). Phase deadlines shift while the help overlay is open.
   let phaseEnd = 0; // end of the resolving or reveal phase
   let demoAt = 0;
   let demoStage = 0;
   let demoAction: Action | null = null;
   let lastTick = performance.now();
-  let lastPct = -1;
-  let lastSecs = '';
-  let lastLow = false;
 
   // client memory (S5). Built only from Views.
   const memory = new Map<string, TileType>();
@@ -192,6 +191,15 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
   }
 
   function pickMove(target: Coord): boolean {
+    // Guard Leap landings are chosen automatically on tap.
+    const lp = leapPathForMove(view, target, C.guardLeapDistance);
+    if (lp) {
+      chosen = { type: 'move', path: lp };
+      selected = target;
+      plannedPath = lp;
+      decoyOpen = false;
+      return true;
+    }
     const p = pathForMove(view, target, speedOf());
     if (!p) return false;
     chosen = { type: 'move', path: p };
@@ -224,8 +232,15 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     let steps = [...keySteps];
     const last = steps[steps.length - 1];
     if (last && last.x === -d.x && last.y === -d.y) steps.pop();
-    else if (steps.length >= speedOf()) steps = [d];
-    else steps.push(d);
+    else if (last && (last.x !== d.x || last.y !== d.y)) {
+      // A different direction starts a fresh one-tile step, never a corner turn.
+      steps = [d];
+    } else {
+      // Same direction again: a second step is a Leap while it is ready.
+      const max = view.role === 'guard' && view.guard.leapReady ? C.guardLeapDistance : speedOf();
+      if (steps.length >= max) steps = [d];
+      else steps.push(d);
+    }
     let x = view.self.pos.x;
     let y = view.self.pos.y;
     for (const s of steps) {
@@ -250,23 +265,20 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     clearSel();
     lockedAction = null;
     const now = performance.now();
-    deadline = getSettings().timer ? now + C.turnSeconds * 1000 : null;
     if (deps.demo) {
       demoAt = now + 1000 + Math.random() * 700;
       demoStage = 0;
       demoAction = null;
     }
-    lastPct = -1;
     refresh();
   }
 
-  function lockIn(action: Action, reason: 'player' | 'timeout' | 'demo'): void {
+  function lockIn(action: Action): void {
     if (phase !== 'planning') return;
     phase = 'resolving';
     lockedAction = action;
     phaseEnd = performance.now() + 400 + Math.random() * 400; // client-only cadence delay (UX handoff)
     sfx.lock();
-    if (reason === 'timeout') toast('Time is up. You waited.', 1600);
     refresh();
   }
 
@@ -320,8 +332,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     const dt = now - lastTick;
     lastTick = now;
     if (deps.isPaused()) {
-      // the help overlay is open: freeze every deadline
-      if (deadline !== null) deadline += dt;
+      // the help overlay is open: freeze phase deadlines
       phaseEnd += dt;
       demoAt += dt;
       return;
@@ -347,12 +358,9 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
           demoAt = now + 500;
           refresh();
         } else if (demoAction) {
-          lockIn(demoAction, 'demo');
+          lockIn(demoAction);
         }
-      } else if (deadline !== null && now >= deadline && !deps.demo) {
-        lockIn({ type: 'wait' }, 'timeout'); // unlocked choices do not count
       }
-      updateTimer(now);
     } else if (phase === 'resolving') {
       if (now >= phaseEnd) resolveNow();
     } else if (phase === 'reveal') {
@@ -436,41 +444,6 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     b.innerHTML = `${ic}<div><b>${title}</b> <span>${detail}</span></div>`;
   }
 
-  function updateTimer(now: number): void {
-    const wrap = $(root, '#timer');
-    const fill = $(root, '#fill');
-    const secs = $(root, '#secs');
-    wrap.classList.toggle('idle', phase !== 'planning');
-    let pct = 100;
-    let label = '';
-    let low = false;
-    if (phase !== 'planning') {
-      label = phase === 'resolving' ? 'Locked in' : '';
-      pct = lastPct < 0 ? 100 : lastPct;
-    } else if (deadline !== null && !deps.demo) {
-      const rem = Math.max(0, deadline - now);
-      pct = Math.round((rem / (C.turnSeconds * 1000)) * 1000) / 10;
-      label = `${Math.ceil(rem / 1000)}s`;
-      low = rem <= 3000;
-    } else {
-      label = deps.demo ? 'Demo' : 'No timer';
-    }
-    const off = phase === 'planning' && (deadline === null || deps.demo);
-    if (pct !== lastPct && !(phase !== 'planning')) {
-      fill.style.width = `${pct}%`;
-      lastPct = pct;
-    }
-    if (label !== lastSecs) {
-      secs.textContent = label;
-      lastSecs = label;
-    }
-    if (low !== lastLow) {
-      fill.classList.toggle('low', low);
-      lastLow = low;
-    }
-    fill.classList.toggle('off', off);
-  }
-
   function refresh(): void {
     const v = view;
     const thief = v.role === 'thief';
@@ -485,14 +458,21 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     $(root, '#bw').classList.toggle('busy', busy);
 
     // chips
-    $(root, '#chips').innerHTML = v.chests
-      .map((c) => {
-        const t = chipText(c.id);
-        const real = thief && t.text.includes('Real') ? ' real' : '';
-        const decoy = thief && t.text.includes('Decoy') ? ' decoy' : '';
-        return `<span class="chip ${t.cls}${real}${decoy}">${t.text}</span>`;
-      })
-      .join('');
+    const leapChip =
+      v.role === 'guard'
+        ? `<span class="chip leap${v.guard.leapReady ? ' ready' : ''}">${v.guard.leapReady ? 'Leap: Ready' : 'Leap: Recovering'}</span>`
+        : v.opponent?.leapReady !== undefined
+          ? `<span class="chip leapfoe${v.opponent.leapReady ? ' ready' : ''}">Guard Leap: ${v.opponent.leapReady ? 'Ready' : 'Recovering'}</span>`
+          : '';
+    $(root, '#chips').innerHTML =
+      v.chests
+        .map((c) => {
+          const t = chipText(c.id);
+          const real = thief && t.text.includes('Real') ? ' real' : '';
+          const decoy = thief && t.text.includes('Decoy') ? ' decoy' : '';
+          return `<span class="chip ${t.cls}${real}${decoy}">${t.text}</span>`;
+        })
+        .join('') + leapChip;
 
     // actions
     const near = adjacentChest();
@@ -527,6 +507,8 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     if (deps.demo) tip = 'Demo: a bot is playing your side.';
     else if (phase === 'resolving') tip = 'Locked in. Waiting for the turn to resolve…';
     else if (phase === 'reveal') tip = 'Turn resolved. Look at the board.';
+    else if (!thief && !v.guard.leapReady) tip = 'Leap is recovering. Walk, lantern or wait — it is ready again next turn.';
+    else if (!thief && v.guard.leapReady) tip = 'Tap a lit tile to walk. Cyan diamonds Leap 2 tiles in a straight line — press a direction twice.';
     else if (thief && v.thief.pickProgress > 0) tip = `Keep picking chest ${v.thief.pickChest}. ${C.pickTurns - v.thief.pickProgress} more turns to open it.`;
     else if (near) tip = `You are next to chest ${near}. Pick the lock for ${C.pickTurns} turns in a row.`;
     $(root, '#tip').textContent = tip;
@@ -546,7 +528,6 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
     lock.disabled = busy || deps.demo;
     lock.textContent = phase === 'resolving' ? 'Resolving…' : phase === 'reveal' || phase === 'done' ? 'Locked in' : deps.demo ? 'Demo playing' : 'Lock in';
     updateBanner();
-    if (phase === 'planning') updateTimer(performance.now());
     syncTools();
   }
 
@@ -608,7 +589,7 @@ export function mountGame(root: HTMLElement, deps: GameDeps): () => void {
       toast('Choose a move or an action first', 1600);
       return;
     }
-    lockIn(chosen, 'player');
+    lockIn(chosen);
   };
   $(root, '#lock').addEventListener('click', doLock);
   $(root, '#quit').addEventListener('click', () => deps.onQuit());

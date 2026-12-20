@@ -1,6 +1,9 @@
 import {
   DEFAULT_CONFIG,
   coordEquals,
+  guardDistanceInTurns,
+  guardTurnDistances,
+  leapPath,
   manhattan,
   type Action,
   type Coord,
@@ -11,7 +14,7 @@ import {
 } from '@lantern-heist/engine';
 import { BeliefState } from './belief.js';
 import type { FogMemory } from './memory.js';
-import { nearestPath, pathTo, randomAction, tilesNextTo } from './nav.js';
+import { nearestPath, pathTo, prefixAction, randomAction, tilesNextTo } from './nav.js';
 
 export type GuardBrain = (view: View, memory: FogMemory, belief?: BeliefState) => Action | null;
 
@@ -61,19 +64,26 @@ function coversAll(tile: Coord, squares: readonly Coord[]): boolean {
 
 interface Spot {
   readonly tile: Coord;
+  /** This turn's move path: [step] for a walk, [mid, dest] for a Leap. */
   readonly path: Coord[];
   readonly cover: number;
   readonly dist: number;
 }
 
-/** Legal end tiles this turn, including staying put. */
-function endTiles(view: GuardView, memory: FogMemory, self: Coord, speed: number): Spot[] {
+/** Legal end tiles this turn: walking destinations plus Leap landings when ready. */
+function endTiles(view: GuardView, memory: FogMemory, self: Coord, speed: number, leapReady: boolean): Spot[] {
   const spots: Spot[] = [];
   for (const tile of [self, ...view.reachable]) {
     const path = coordEquals(tile, self) ? [] : pathTo(memory, self, tile);
     if (path === null || path.length > speed) continue;
     if (path.length === 0 && !coordEquals(tile, self)) continue;
     spots.push({ tile, path, cover: 0, dist: 0 });
+  }
+  if (leapReady) {
+    for (const tile of view.guard.leapReachable) {
+      const path = leapPath(self, tile, DEFAULT_CONFIG.guardLeapDistance, (c) => memory.walkable(c));
+      if (path !== null) spots.push({ tile, path, cover: 0, dist: 0 });
+    }
   }
   return spots;
 }
@@ -88,7 +98,7 @@ function actionFor(path: readonly Coord[]): Action {
  * closest to the Thief, ties uniform). Otherwise walk toward them anyway —
  * a Thief three or more tiles away is still chased, not ignored.
  */
-function pursueOpponent(view: GuardView, memory: FogMemory, rng: Rng, self: Coord, speed: number): Planned | null {
+function pursueOpponent(view: GuardView, memory: FogMemory, rng: Rng, self: Coord, speed: number, leapReady: boolean): Planned | null {
   if (view.opponent === null) return null;
   const opp = view.opponent.pos;
   const thiefNext = [opp, ...tilesNextTo(opp, memory)];
@@ -96,7 +106,7 @@ function pursueOpponent(view: GuardView, memory: FogMemory, rng: Rng, self: Coor
   let bestCover = -1;
   let bestDist = Number.POSITIVE_INFINITY;
   const tied: Spot[] = [];
-  for (const spot of endTiles(view, memory, self, speed)) {
+  for (const spot of endTiles(view, memory, self, speed, leapReady)) {
     const cover = thiefNext.reduce(
       (n, tile) => n + (manhattan(spot.tile, tile) <= DEFAULT_CONFIG.catchRadius ? 1 : 0),
       0,
@@ -122,7 +132,7 @@ function pursueOpponent(view: GuardView, memory: FogMemory, rng: Rng, self: Coor
 
   const route = nearestPath(memory, self, thiefNext);
   if (route !== null && route.path.length > 0) {
-    return { action: { type: 'move', path: route.path.slice(0, speed) }, guaranteed: false };
+    return { action: prefixAction(self, route.path, leapReady), guaranteed: false };
   }
   return null;
 }
@@ -143,6 +153,7 @@ function exactBeliefCatch(
   rng: Rng,
   self: Coord,
   speed: number,
+  leapReady: boolean,
 ): Planned | null {
   const support = belief.supportCoords();
   if (view.opponent === null && (support.length === 0 || support.length > 6)) return null;
@@ -166,7 +177,7 @@ function exactBeliefCatch(
   const tied: Spot[] = [];
   const eps = 1e-9;
 
-  for (const spot of endTiles(view, memory, self, speed)) {
+  for (const spot of endTiles(view, memory, self, speed, leapReady)) {
     let catchProb = 0;
     for (const h of hypotheses) {
       if (h.nexts.length === 0) continue;
@@ -207,7 +218,7 @@ function exactBeliefCatch(
   if (view.opponent !== null) {
     const route = nearestPath(memory, self, [view.opponent.pos, ...tilesNextTo(view.opponent.pos, memory)]);
     if (route !== null && route.path.length > 0) {
-      return { action: { type: 'move', path: route.path.slice(0, speed) }, guaranteed: false };
+      return { action: prefixAction(self, route.path, leapReady), guaranteed: false };
     }
   }
 
@@ -228,6 +239,7 @@ function closeCatch(
   speed: number,
   chestPos: Coord,
   turnsLeft: number,
+  leapReady: boolean,
   belief?: BeliefState,
 ): Planned | null {
   const picks = tilesNextTo(chestPos, memory);
@@ -243,12 +255,13 @@ function closeCatch(
     return { action: { type: 'wait' }, guaranteed: true };
   }
 
-  const horizon = turnsLeft * speed;
+  // Every spot from endTiles is reachable this turn, so the alarm window only
+  // matters when it is already closing (turnsLeft >= 1 for a ringing alarm).
+  if (turnsLeft < 1) return null;
   let bestCover = -1;
   let bestLen = Number.POSITIVE_INFINITY;
   const tied: Spot[] = [];
-  for (const spot of endTiles(view, memory, self, speed)) {
-    if (spot.path.length > horizon) continue;
+  for (const spot of endTiles(view, memory, self, speed, leapReady)) {
     const cover = suspects.reduce(
       (n, square) => n + (manhattan(spot.tile, square) <= DEFAULT_CONFIG.catchRadius ? 1 : 0),
       0,
@@ -271,29 +284,51 @@ function closeCatch(
   };
 }
 
-/** Best catch tile that can be reached before the alarm expires. Cover wins only inside that window. */
+interface TimedCatch {
+  readonly action: Action;
+  /** Where this turn's action leaves the Guard. */
+  readonly end: Coord;
+  /** Turns the full route needs (Leap-aware). */
+  readonly turns: number;
+}
+
+/** Best catch tile reachable before the alarm expires, measured in Leap-aware turns. */
 function timedCatch(
   memory: FogMemory,
   self: Coord,
-  speed: number,
   chestPos: Coord,
   turnsLeft: number,
-): { path: Coord[]; len: number } | null {
-  const horizon = turnsLeft * speed;
-  let best: { path: Coord[]; cover: number; len: number } | null = null;
+  leapReady: boolean,
+  startCooldown: number,
+): TimedCatch | null {
+  const turnMap = guardTurnDistances(
+    (c) => memory.walkable(c),
+    self,
+    DEFAULT_CONFIG.guardLeapDistance,
+    DEFAULT_CONFIG.guardLeapCooldownTurns,
+    startCooldown,
+  );
+
+  let best: { tile: Coord; path: Coord[]; turns: number; cover: number } | null = null;
   for (const candidate of catchCandidates(chestPos, memory)) {
     const path = pathTo(memory, self, candidate.tile);
     if (path === null || path.length === 0) continue;
-    if (path.length > horizon) continue;
+    const turns = turnMap.at(candidate.tile);
+    if (turns < 0 || turns > turnsLeft) continue;
     if (
       best === null ||
       candidate.cover > best.cover ||
-      (candidate.cover === best.cover && path.length < best.len)
+      (candidate.cover === best.cover && turns < best.turns)
     ) {
-      best = { path, cover: candidate.cover, len: path.length };
+      best = { tile: candidate.tile, path, turns, cover: candidate.cover };
     }
   }
-  return best;
+  if (best === null) return null;
+
+  const action = prefixAction(self, best.path, leapReady);
+  const end =
+    action.type === 'move' ? action.path[action.path.length - 1]! : self;
+  return { action, end, turns: best.turns };
 }
 
 function respondToAlarms(
@@ -302,6 +337,8 @@ function respondToAlarms(
   rng: Rng,
   self: Coord,
   speed: number,
+  leapReady: boolean,
+  startCooldown: number,
   belief?: BeliefState,
 ): Planned | null {
   const ringing = view.alarms.filter(
@@ -317,23 +354,23 @@ function respondToAlarms(
     let planned: Planned | null = null;
     let len = Number.POSITIVE_INFINITY;
     if (manhattan(self, chest.pos) <= DEFAULT_CONFIG.emptyRadius) {
-      planned = closeCatch(view, memory, rng, self, speed, chest.pos, alarm.turnsLeft, belief);
+      planned = closeCatch(view, memory, rng, self, speed, chest.pos, alarm.turnsLeft, leapReady, belief);
       if (planned !== null) {
-        len = planned.action.type === 'move' ? planned.action.path.length : 0;
+        len =
+          planned.action.type === 'move'
+            ? planned.action.path.length
+            : 0;
       }
     }
     if (planned === null) {
-      const route = timedCatch(memory, self, speed, chest.pos, alarm.turnsLeft);
+      const route = timedCatch(memory, self, chest.pos, alarm.turnsLeft, leapReady, startCooldown);
       if (route === null) continue;
-      const step = route.path.slice(0, speed);
-      const end = step[step.length - 1];
-      if (end === undefined) continue;
       const picks = tilesNextTo(chest.pos, memory);
       planned = {
-        action: { type: 'move', path: step },
-        guaranteed: route.len <= speed && coversAll(end, picks),
+        action: route.action,
+        guaranteed: route.turns <= 1 && coversAll(route.end, picks),
       };
-      len = route.len;
+      len = route.turns;
     }
     if (best === null || len < best.len) best = { planned, len };
   }
@@ -359,8 +396,8 @@ function pingSectorPatrolStep(
   memory: FogMemory,
   sector: Sector,
   self: Coord,
-  speed: number,
-): Coord[] | null {
+  leapReady: boolean,
+): Action | null {
   if (view.chests.length === 0) return null;
   const target = sectorCentre(sector, DEFAULT_CONFIG.gridSize);
 
@@ -374,7 +411,7 @@ function pingSectorPatrolStep(
     }
   }
 
-  return hubStep(view, memory, pingedChest, self, speed);
+  return hubStep(view, memory, pingedChest, self, leapReady);
 }
 
 /**
@@ -386,9 +423,9 @@ function hubStep(
   memory: FogMemory,
   pingedChest: { readonly id: string; readonly pos: Coord },
   self: Coord,
-  speed: number,
-): Coord[] | null {
-  const maxReach = (DEFAULT_CONFIG.pickTurns - 1) * speed;
+  leapReady: boolean,
+): Action | null {
+  const maxReach = guardDistanceInTurns(DEFAULT_CONFIG, DEFAULT_CONFIG.pickTurns - 1);
   const size = DEFAULT_CONFIG.gridSize;
   let bestHub: Coord | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
@@ -421,7 +458,7 @@ function hubStep(
   if (bestHub === null || coordEquals(self, bestHub)) return null;
   const path = pathTo(memory, self, bestHub);
   if (path === null || path.length === 0) return null;
-  return path.slice(0, speed);
+  return prefixAction(self, path, leapReady);
 }
 
 /**
@@ -434,8 +471,8 @@ function pingPatrolStep(
   memory: FogMemory,
   belief: BeliefState,
   self: Coord,
-  speed: number,
-): Coord[] | null {
+  leapReady: boolean,
+): Action | null {
   if (view.chests.length === 0 || belief.lastEarlyPing === null) return null;
 
   let pingedChest = view.chests[0]!;
@@ -448,7 +485,7 @@ function pingPatrolStep(
     }
   }
 
-  return hubStep(view, memory, pingedChest, self, speed);
+  return hubStep(view, memory, pingedChest, self, leapReady);
 }
 
 /**
@@ -461,12 +498,13 @@ function centreProbeStep(
   memory: FogMemory,
   self: Coord,
   speed: number,
-): Coord[] | null {
+  leapReady: boolean,
+): Action | null {
   const centre: Coord = { x: DEFAULT_CONFIG.centre, y: DEFAULT_CONFIG.centre };
 
   if (manhattan(self, centre) > 1) {
     const back = pathTo(memory, self, centre);
-    if (back !== null && back.length > 0) return back.slice(0, speed);
+    if (back !== null && back.length > 0) return prefixAction(self, back, leapReady);
     return null;
   }
 
@@ -486,14 +524,14 @@ function centreProbeStep(
     const route = nearestPath(memory, self, tilesNextTo(bestChestPos, memory));
     if (route === null || route.path.length === 0) return null;
     const step = route.path[0]!;
-    if (manhattan(step, centre) <= 1) return [step];
+    if (manhattan(step, centre) <= 1) return prefixAction(self, [step], leapReady);
     return null;
   }
 
   // Already on a radius-1 tile: hold unless another radius-1 tile is strictly closer to the chest.
   let bestTile: Coord = self;
   let bestDist = manhattan(self, bestChestPos);
-  for (const spot of endTiles(view, memory, self, speed)) {
+  for (const spot of endTiles(view, memory, self, speed, leapReady)) {
     if (manhattan(spot.tile, centre) > 1) continue;
     const d = manhattan(spot.tile, bestChestPos);
     if (d < bestDist) {
@@ -504,7 +542,7 @@ function centreProbeStep(
   if (coordEquals(bestTile, self)) return null;
   const path = pathTo(memory, self, bestTile);
   if (path === null || path.length === 0) return null;
-  return path.slice(0, speed);
+  return prefixAction(self, path, leapReady);
 }
 
 /**
@@ -552,6 +590,8 @@ export function createGuardBrain(
     const guardView = view;
     const self = view.self.pos;
     const speed = DEFAULT_CONFIG.guardSpeed;
+    const leapReady = guardView.guard.leapReady;
+    const startCooldown = leapReady ? 0 : DEFAULT_CONFIG.guardLeapCooldownTurns;
     if (guardView.guard.earlyPing !== null) {
       lastEarlyPing = guardView.guard.earlyPing;
     }
@@ -564,11 +604,13 @@ export function createGuardBrain(
 
     const chase =
       belief !== undefined
-        ? exactBeliefCatch(guardView, memory, belief, rng, self, speed)
-        : pursueOpponent(guardView, memory, rng, self, speed);
+        ? exactBeliefCatch(guardView, memory, belief, rng, self, speed, leapReady)
+        : pursueOpponent(guardView, memory, rng, self, speed, leapReady);
 
     const alarm =
-      chase === null ? respondToAlarms(guardView, memory, rng, self, speed, belief) : null;
+      chase === null
+        ? respondToAlarms(guardView, memory, rng, self, speed, leapReady, startCooldown, belief)
+        : null;
 
     const validRingingClose =
       belief !== undefined &&
@@ -600,23 +642,23 @@ export function createGuardBrain(
       lastLanternTurn = view.turn;
       planned = { action: { type: 'lantern' }, guaranteed: false };
     } else if (belief !== undefined && belief.lastEarlyPing !== null) {
-      const patrol = pingPatrolStep(guardView, memory, belief, self, speed);
+      const patrol = pingPatrolStep(guardView, memory, belief, self, leapReady);
       if (patrol !== null) {
-        planned = { action: { type: 'move', path: patrol }, guaranteed: false };
+        planned = { action: patrol, guaranteed: false };
       } else {
-        const step = centreProbeStep(guardView, memory, self, speed);
+        const step = centreProbeStep(guardView, memory, self, speed, leapReady);
         planned =
           step !== null
-            ? { action: { type: 'move', path: step }, guaranteed: false }
+            ? { action: step, guaranteed: false }
             : { action: { type: 'wait' }, guaranteed: false };
       }
     } else if (idle !== 'wait') {
       const step =
         lastEarlyPing !== null
-          ? pingSectorPatrolStep(guardView, memory, lastEarlyPing, self, speed)
-          : centreProbeStep(guardView, memory, self, speed);
+          ? pingSectorPatrolStep(guardView, memory, lastEarlyPing, self, leapReady)
+          : centreProbeStep(guardView, memory, self, speed, leapReady);
       planned = step !== null
-        ? { action: { type: 'move', path: step }, guaranteed: false }
+        ? { action: step, guaranteed: false }
         : { action: { type: 'wait' }, guaranteed: false };
     } else {
       planned = { action: { type: 'wait' }, guaranteed: false };

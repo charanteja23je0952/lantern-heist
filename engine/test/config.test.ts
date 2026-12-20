@@ -3,12 +3,12 @@ import test from 'node:test';
 import {
   CONFIG_VERSION,
   DEFAULT_CONFIG,
-  guardReachSteps,
+  guardDistanceInTurns,
   makeConfig,
   validateConfig,
 } from '../src/config.js';
 
-test('defaults match Rules Spec v3.1 section 3', () => {
+test('defaults match Rules Spec v3.2 section 3', () => {
   const c = DEFAULT_CONFIG;
   assert.equal(c.version, CONFIG_VERSION);
   assert.equal(c.gridSize, 15);
@@ -21,7 +21,9 @@ test('defaults match Rules Spec v3.1 section 3', () => {
   assert.equal(c.alarmTurns, c.pickTurns);
   assert.equal(c.decoyDelay, 0);
   assert.equal(c.thiefSpeed, 1);
-  assert.equal(c.guardSpeed, 2);
+  assert.equal(c.guardSpeed, 1);
+  assert.equal(c.guardLeapDistance, 2);
+  assert.equal(c.guardLeapCooldownTurns, 1);
   assert.equal(c.visionBase, 2);
   assert.equal(c.lanternThief, 7);
   assert.equal(c.lanternGuard, 6);
@@ -41,8 +43,12 @@ test('defaults match Rules Spec v3.1 section 3', () => {
   assert.equal(c.afkLimit, 3);
 });
 
-test('guard reach is (pickTurns - 1) * guardSpeed = 6 by default', () => {
-  assert.equal(guardReachSteps(DEFAULT_CONFIG), 6);
+test('guard reach with alternating Leap is 5 tiles in 3 turns by default', () => {
+  // leap, walk, leap = 2 + 1 + 2 = 5 (vs the old 3 * guardSpeed = 6)
+  assert.equal(guardDistanceInTurns(DEFAULT_CONFIG, 3), 5);
+  assert.equal(guardDistanceInTurns(DEFAULT_CONFIG, 1), 2);
+  assert.equal(guardDistanceInTurns(DEFAULT_CONFIG, 2), 3);
+  assert.equal(guardDistanceInTurns(DEFAULT_CONFIG, 4), 6);
 });
 
 test('makeConfig derives alarmTurns from pickTurns and marks custom versions', () => {

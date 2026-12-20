@@ -60,16 +60,17 @@ test('resolveTurn records wait for invalid actions and keeps state consistent', 
 // ---------------------------------------------------------------------------
 
 test('players move simultaneously and may pass through each other mid-path', () => {
-  const state = makeState({ thiefPos: { x: 1, y: 1 }, guardPos: { x: 4, y: 1 } });
+  const state = makeState({ thiefPos: { x: 7, y: 7 }, guardPos: { x: 8, y: 7 } });
   const next = resolveTurn(
     state,
-    { type: 'move', path: [{ x: 2, y: 1 }] },
-    // Guard crosses the tile the Thief is leaving and ends 2 tiles away.
-    { type: 'move', path: [{ x: 3, y: 1 }, { x: 3, y: 2 }] },
+    // Thief steps east into the tile the Guard is Leaping away from.
+    { type: 'move', path: [{ x: 8, y: 7 }] },
+    // Guard Leaps west through (7,7) and lands on (6,7): they cross mid-turn.
+    { type: 'move', path: [{ x: 7, y: 7 }, { x: 6, y: 7 }] },
     CFG,
   );
-  assert.deepEqual(next.players.thief.pos, { x: 2, y: 1 });
-  assert.deepEqual(next.players.guard.pos, { x: 3, y: 2 });
+  assert.deepEqual(next.players.thief.pos, { x: 8, y: 7 });
+  assert.deepEqual(next.players.guard.pos, { x: 6, y: 7 });
   assert.equal(next.phase, 'active');
   assert.equal(next.turn, 2);
 });
@@ -266,16 +267,168 @@ test('thief reachable tiles are exactly-thiefSpeed destinations, guard is 1..gua
   assert.ok(at(guardReach, { x: 3, y: 4 })); // 1 step is legal for the Guard
 });
 
-test('default speeds: thief reachable is the 4 neighbours, guard is 1..2 steps', () => {
+test('default speeds: both roles walk exactly one tile; Leap landings are separate', () => {
   const state = makeState({ thiefPos: { x: 2, y: 4 }, guardPos: { x: 0, y: 0 } });
   const thiefReach = reachableTiles(state, 'thief', CFG);
   assert.deepEqual(
     thiefReach.map((c) => `${c.x},${c.y}`).sort(),
     ['1,4', '2,3', '2,5', '3,4'],
   );
+  // Guard walking reach is only the orthogonal neighbours — Leap landings
+  // live in view.guard.leapReachable, not in reachable.
   const guardReach = reachableTiles(state, 'guard', CFG);
-  assert.ok(at(guardReach, { x: 1, y: 0 })); // 1 step from (0,0)
-  assert.ok(at(guardReach, { x: 2, y: 0 })); // 2 steps from (0,0)
-  assert.ok(!at(guardReach, { x: 3, y: 0 })); // 3 steps: too far
-  assert.ok(!at(guardReach, { x: 0, y: 0 })); // start excluded
+  assert.deepEqual(
+    guardReach.map((c) => `${c.x},${c.y}`).sort(),
+    ['0,1', '1,0'],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Guard Leap (v3.2): 2 straight tiles, one-turn recovery
+// ---------------------------------------------------------------------------
+
+test('guard can Leap two tiles in a straight line when ready', () => {
+  const state = makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 0, y: 0 } });
+  const leap = { type: 'move' as const, path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] };
+  const next = resolveTurn(state, { type: 'wait' }, leap, CFG);
+  assert.deepEqual(next.players.guard.pos, { x: 2, y: 4 });
+  assert.equal(next.guardLeapReady, false);
+  const record = next.history[0]!;
+  assert.equal(record.guardAction.type, 'move');
+  assert.equal(record.guardAction.type === 'move' ? record.guardAction.path.length : 0, 2);
+});
+
+test('Leap cannot be used on the turn after a Leap; one recovery turn restores it', () => {
+  const state = makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 0, y: 0 } });
+  const next = resolveTurn(state, { type: 'wait' }, { type: 'move', path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] }, CFG);
+  assert.equal(next.guardLeapReady, false);
+
+  // Recovering: a Leap attempt is sanitised to Wait, but walking still works.
+  const recovering = resolveTurn(
+    next,
+    { type: 'wait' },
+    { type: 'move', path: [{ x: 1, y: 4 }, { x: 0, y: 4 }] },
+    CFG,
+  );
+  assert.equal(recovering.history[1]!.guardAction.type, 'wait');
+  assert.deepEqual(recovering.players.guard.pos, { x: 2, y: 4 });
+  assert.equal(recovering.guardLeapReady, true);
+
+  // Leap is available again on the following turn.
+  const again = resolveTurn(
+    recovering,
+    { type: 'wait' },
+    { type: 'move', path: [{ x: 1, y: 4 }, { x: 0, y: 4 }] },
+    CFG,
+  );
+  assert.deepEqual(again.players.guard.pos, { x: 0, y: 4 });
+  assert.equal(again.guardLeapReady, false);
+});
+
+test('walking, Lantern and Wait never consume Leap; recovery accepts all of them', () => {
+  // Walk while ready: stays ready.
+  const walked = resolveTurn(
+    makeState({ guardPos: { x: 4, y: 4 } }),
+    { type: 'wait' },
+    { type: 'move', path: [{ x: 5, y: 4 }] },
+    CFG,
+  );
+  assert.equal(walked.guardLeapReady, true);
+
+  // Lantern while ready: stays ready.
+  const lit = resolveTurn(
+    makeState({ guardPos: { x: 4, y: 4 } }),
+    { type: 'wait' },
+    { type: 'lantern' },
+    CFG,
+  );
+  assert.equal(lit.guardLeapReady, true);
+
+  // After a Leap, each kind of recovery turn restores readiness.
+  const leapt = resolveTurn(
+    makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 0, y: 0 } }),
+    { type: 'wait' },
+    { type: 'move', path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] },
+    CFG,
+  );
+  for (const recovery of [
+    { type: 'move' as const, path: [{ x: 1, y: 4 }] },
+    { type: 'wait' as const },
+    { type: 'lantern' as const },
+  ]) {
+    const next = resolveTurn(leapt, { type: 'wait' }, recovery, CFG);
+    assert.equal(next.guardLeapReady, true, `recovery via ${recovery.type}`);
+  }
+});
+
+test('Leap rejects turning, diagonal paths, obstacles, chests and Thief use', () => {
+  const state = makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 0, y: 8 } });
+  const bad = (path: { x: number; y: number }[]) =>
+    sanitizeAction(state, 'guard', { type: 'move', path }, CFG);
+
+  // Two steps that turn a corner.
+  assert.equal(bad([{ x: 5, y: 4 }, { x: 5, y: 5 }]).type, 'wait');
+  // Diagonal jump.
+  assert.equal(bad([{ x: 5, y: 5 }, { x: 6, y: 6 }]).type, 'wait');
+  // Leap onto chest A at (6,4).
+  assert.equal(bad([{ x: 5, y: 4 }, { x: 6, y: 4 }]).type, 'wait');
+  // Thief can never Leap (2-step path exceeds thiefSpeed).
+  assert.equal(sanitizeAction(state, 'thief', { type: 'move', path: [{ x: 1, y: 8 }, { x: 2, y: 8 }] }, CFG).type, 'wait');
+});
+
+test('Leap cannot pass through or land on obstacles', () => {
+  // Rock on the midpoint.
+  const midBlocked = makeState({ guardPos: { x: 4, y: 4 }, blocked: [{ x: 5, y: 4 }] });
+  assert.equal(
+    sanitizeAction(midBlocked, 'guard', { type: 'move', path: [{ x: 5, y: 4 }, { x: 6, y: 4 }] }, CFG).type,
+    'wait',
+  );
+  // Open midpoint but a blocked landing tile (chests block too: B sits at (2,6)).
+  const destBlocked = makeState({
+    guardPos: { x: 4, y: 6 },
+    chests: [
+      { id: 'A', pos: { x: 0, y: 0 } },
+      { id: 'B', pos: { x: 2, y: 6 } },
+      { id: 'C', pos: { x: 8, y: 8 } },
+    ],
+  });
+  assert.equal(
+    sanitizeAction(destBlocked, 'guard', { type: 'move', path: [{ x: 3, y: 6 }, { x: 2, y: 6 }] }, CFG).type,
+    'wait',
+  );
+});
+
+test('a Leap passing through the Thief mid-path does not catch; only final positions count', () => {
+  // Thief at (3,4) steps aside to (3,5); Guard Leaps (4,4)->(2,4) through (3,4).
+  // Final tiles are 2 apart, so the round continues.
+  const state = makeState({ thiefPos: { x: 3, y: 4 }, guardPos: { x: 4, y: 4 } });
+  const next = resolveTurn(
+    state,
+    { type: 'move', path: [{ x: 3, y: 5 }] },
+    { type: 'move', path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] },
+    CFG,
+  );
+  assert.equal(next.phase, 'active');
+  assert.deepEqual(next.players.thief.pos, { x: 3, y: 5 });
+  assert.deepEqual(next.players.guard.pos, { x: 2, y: 4 });
+  assert.equal(next.guardLeapReady, false);
+});
+
+test('guard Leap state: ready at round start, cooldown survives every end branch', () => {
+  // New rounds always start Leap-ready.
+  const fresh = makeState();
+  assert.equal(fresh.guardLeapReady, true);
+
+  // Leap then catch on the same resolution still records cooldown correctly:
+  // the Thief steps onto the Leap landing tile.
+  const state = makeState({ thiefPos: { x: 3, y: 4 }, guardPos: { x: 4, y: 4 } });
+  const caught = resolveTurn(
+    state,
+    { type: 'move', path: [{ x: 2, y: 4 }] },
+    { type: 'move', path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] },
+    CFG,
+  );
+  assert.equal(caught.phase, 'finished');
+  assert.equal(caught.result?.outcome, 'caught');
+  assert.equal(caught.guardLeapReady, false);
 });

@@ -14,6 +14,7 @@
 
 import {
   DEFAULT_CONFIG,
+  leapDestinations,
   manhattan,
   sectorOf,
   type ChestId,
@@ -91,6 +92,14 @@ export class BeliefState {
   private lastRound = -1;
   private lastTurn = 0;
 
+  /**
+   * Modelled Guard Leap readiness for the next simulated turn. The real
+   * cooldown is hidden information; this alternates leap/recover turns as a
+   * neutral 1.5x-pace model, and is overridden exactly whenever the Guard is
+   * visible (VisibleOpponent.leapReady).
+   */
+  private guardLeapArmed = true;
+
   private _lastOpp: LastOpponentSighting | null = null;
   private _lastEarlyPing: Sector | null = null;
   private _heardTurn: number | null = null;
@@ -128,6 +137,7 @@ export class BeliefState {
     this.initialized = false;
     this.lastRound = -1;
     this.lastTurn = 0;
+    this.guardLeapArmed = true;
     this._lastOpp = null;
     this._lastEarlyPing = null;
     this._heardTurn = null;
@@ -475,7 +485,13 @@ export class BeliefState {
       }
     } else if (dt > 0) {
       for (let s = 0; s < dt; s++) {
-        this.diffuse(DEFAULT_CONFIG.guardSpeed);
+        // When the Guard is visible its Leap readiness is known exactly; a
+        // recovering Guard is certainly ready again next turn. Otherwise keep
+        // the alternating neutral model.
+        const known = s === 0 ? view.opponent?.leapReady : undefined;
+        const armed = known ?? this.guardLeapArmed;
+        this.diffuseGuard(armed);
+        this.guardLeapArmed = known === false ? true : !armed;
       }
     }
 
@@ -556,6 +572,55 @@ export class BeliefState {
   // ---------------------------------------------------------------------------
   // Transition & array helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * One Guard turn of diffusion: the Guard may wait, walk one orthogonal step,
+   * or — when `armed` — Leap guardLeapDistance tiles in a straight line.
+   * Leap landings are only included on armed turns, matching the cooldown.
+   */
+  private diffuseGuard(armed: boolean): void {
+    this.nextPossible.fill(0);
+    this.nextBelief.fill(0);
+    const g = this.gridSize;
+
+    for (let u = 0; u < this.cellCount; u++) {
+      if (this.possible[u] === 0) continue;
+      const mass = this.belief[u]!;
+      const ux = u % g;
+      const uy = (u - ux) / g;
+      const here = { x: ux, y: uy };
+      const walkable = (c: Coord): boolean =>
+        this.inBounds(c.x, c.y) && this.walkableSnap[this.idx(c.x, c.y)] === 1;
+
+      const dests: number[] = [];
+      if (walkable(here)) dests.push(u);
+      for (let k = 0; k < 4; k++) {
+        const nx = ux + STEPS_X[k]!;
+        const ny = uy + STEPS_Y[k]!;
+        if (!this.inBounds(nx, ny)) continue;
+        const ni = this.idx(nx, ny);
+        if (this.walkableSnap[ni] === 1) dests.push(ni);
+      }
+      if (armed) {
+        for (const d of leapDestinations(here, DEFAULT_CONFIG.guardLeapDistance, walkable)) {
+          dests.push(this.idx(d.x, d.y));
+        }
+      }
+
+      const count = dests.length;
+      if (count === 0) continue;
+      const share = mass / count;
+      for (let j = 0; j < count; j++) {
+        const v = dests[j]!;
+        this.nextPossible[v] = 1;
+        this.nextBelief[v] = this.nextBelief[v]! + share;
+      }
+    }
+
+    this.possible.set(this.nextPossible);
+    this.belief.set(this.nextBelief);
+    this.normalize();
+  }
 
   private diffuse(maxSteps: number): void {
     this.nextPossible.fill(0);

@@ -61,6 +61,8 @@
   "result": null,
   "guard": {
     "earlyPing": null,
-    "footprints": []
+    "footprints": [],
+    "leapReady": true,
+    "leapReachable": []
   }
 }

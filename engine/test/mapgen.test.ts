@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_CONFIG, guardReachSteps, makeConfig, type GameConfig } from '../src/config.js';
+import { DEFAULT_CONFIG, makeConfig, type GameConfig } from '../src/config.js';
 import { generateMap, type GeneratedMap } from '../src/mapgen.js';
 import {
   bfsDistances,
   coordEquals,
   gridDistance,
+  guardTurnDistances,
   isWalkable,
   neighbours,
   type TileGrid,
@@ -25,20 +26,37 @@ function pickSquares(grid: TileGrid, chest: Coord): Coord[] {
 /** Independent re-check of M7 (same definition as layouts.test.ts). */
 function assertM7(grid: TileGrid, chests: readonly Coord[], config: GameConfig): void {
   const fromCentre = bfsDistances(grid, CENTRE);
-  const reach = guardReachSteps(config);
+  const budget = config.pickTurns - 1;
+  const walkable = (c: Coord) => isWalkable(grid, c);
+  const turnDistReady = guardTurnDistances(walkable, CENTRE, config.guardLeapDistance, config.guardLeapCooldownTurns, 0);
+  const turnDistRecovering = guardTurnDistances(
+    walkable,
+    CENTRE,
+    config.guardLeapDistance,
+    config.guardLeapCooldownTurns,
+    config.guardLeapCooldownTurns,
+  );
   for (const chest of chests) {
     const squares = pickSquares(grid, chest);
     let chestMin = Number.POSITIVE_INFINITY;
+    let catchable = false;
     for (const p of squares) {
       let cp = Number.POSITIVE_INFINITY;
+      let readyOk = false;
+      let recoveringOk = false;
       for (const q of neighbours(p).concat([p])) {
         if (!isWalkable(grid, q)) continue;
         const d = fromCentre.at(q);
         if (d >= 0 && d < cp) cp = d;
+        const tReady = turnDistReady.at(q);
+        if (tReady >= 0 && tReady <= budget) readyOk = true;
+        const tRec = turnDistRecovering.at(q);
+        if (tRec >= 0 && tRec <= budget) recoveringOk = true;
       }
-      assert.ok(cp <= reach, `cp(${key(p)}) = ${cp} > ${reach}`);
+      if (readyOk && recoveringOk) catchable = true;
       if (cp < chestMin) chestMin = cp;
     }
+    assert.ok(catchable, `chest ${key(chest)} has no catchable pick approach`);
     assert.ok(chestMin >= 3, `chest ${key(chest)} has min cp ${chestMin} < 3`);
   }
 }

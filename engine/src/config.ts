@@ -5,7 +5,7 @@
  * Change one constant at a time and bump CONFIG_VERSION on every change.
  */
 
-export const CONFIG_VERSION = '3.1.0';
+export const CONFIG_VERSION = '3.2.0';
 
 export const DEFAULT_CONFIG = {
   version: CONFIG_VERSION,
@@ -28,9 +28,13 @@ export const DEFAULT_CONFIG = {
   decoyDelay: 0, // turns before a decoy alarm starts ringing (AL2)
   catchRadius: 1, // grid distance at the end of a turn (same tile or next to)
 
-  // Movement (squares per Move)
+  // Movement (squares per Move; guardSpeed is normal walking distance only —
+  // the Guard's extra reach comes from Leap, not from walking speed)
   thiefSpeed: 1,
-  guardSpeed: 2,
+  guardSpeed: 1,
+  /** Guard Leap: a straight-line move of this many tiles, then guardLeapCooldownTurns off. */
+  guardLeapDistance: 2,
+  guardLeapCooldownTurns: 1,
 
   // Senses
   visionBase: 2,
@@ -73,11 +77,17 @@ export type GameConfig = {
 };
 
 /**
- * Guard reach after an alarm (spec section 8): the Guard gets (pickTurns - 1) informed
- * moves, so a catch tile must lie within this many steps of the centre (M7).
+ * Most tiles the Guard can cover in `turns` turns with optimal Leap use:
+ * Leap every other turn (leap, walk, leap…), e.g. 5 tiles in 3 turns by default.
  */
-export function guardReachSteps(config: Pick<GameConfig, 'pickTurns' | 'guardSpeed'>): number {
-  return (config.pickTurns - 1) * config.guardSpeed;
+export function guardDistanceInTurns(
+  config: Pick<GameConfig, 'guardSpeed' | 'guardLeapDistance'>,
+  turns: number,
+): number {
+  if (turns <= 0) return 0;
+  const pairs = Math.floor(turns / 2);
+  const odd = turns % 2;
+  return pairs * (config.guardSpeed + config.guardLeapDistance) + (odd === 1 ? config.guardLeapDistance : 0);
 }
 
 /**
@@ -106,6 +116,16 @@ export function validateConfig(config: GameConfig): void {
   if (config.gridSize < 5 || config.centre !== Math.floor(config.gridSize / 2)) fail('centre must be the middle of the grid');
   if (config.pickTurns < 1) fail('pickTurns must be at least 1');
   if (config.thiefSpeed < 1 || config.guardSpeed < 1) fail('speeds must be at least 1');
+  if (!Number.isInteger(config.guardLeapDistance) || config.guardLeapDistance < 2) {
+    fail('guardLeapDistance must be an integer of at least 2');
+  }
+  if (config.guardLeapDistance <= config.guardSpeed) {
+    fail('guardLeapDistance must exceed guardSpeed so a Leap is distinguishable from a walk');
+  }
+  // GameState.guardLeapReady is a boolean: it models exactly one recovery turn.
+  if (config.guardLeapCooldownTurns !== 1) {
+    fail('guardLeapCooldownTurns must be 1 (Leap readiness is a single-turn boolean)');
+  }
   if (config.lanternThief <= config.visionBase || config.lanternGuard <= config.visionBase) {
     fail('lantern radius must exceed base vision');
   }

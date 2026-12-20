@@ -62,6 +62,28 @@ export function drawReplay(canvas: HTMLCanvasElement, replay: ReplayPayload, sho
   };
   line(guardPath, 'rgba(238,95,106,0.9)', [9, 7]); // dashed, so it is not colour only
   line(thiefPath, 'rgba(244,201,93,0.95)', []);
+
+  // Leap turns: a Guard move of guardLeapDistance straight steps gets a cyan
+  // diamond on the midpoint tile so Leap is identifiable in replay.
+  for (const t of turns) {
+    const a = t.guardAction;
+    if (a.type !== 'move' || a.path.length !== DEFAULT_CONFIG.guardLeapDistance) continue;
+    const mid = a.path[0]!;
+    const mx = mid.x + 0.5;
+    const my = mid.y + 0.5;
+    ctx.fillStyle = 'rgba(110,200,255,0.85)';
+    ctx.strokeStyle = '#bfeaff';
+    ctx.lineWidth = px(1.6);
+    ctx.beginPath();
+    ctx.moveTo(mx, my - 0.22);
+    ctx.lineTo(mx + 0.22, my);
+    ctx.lineTo(mx, my + 0.22);
+    ctx.lineTo(mx - 0.22, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pill(ctx, mx, my - 0.5, 'Leap', { size: 0.18, fg: '#d8f4ff', border: 'rgba(110,200,255,0.7)' });
+  }
   for (const p of thiefPath) {
     ctx.fillStyle = '#f4c95d';
     ctx.beginPath();

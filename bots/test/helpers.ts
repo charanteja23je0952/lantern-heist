@@ -41,6 +41,7 @@ export interface MakeStateOptions {
   readonly thiefLanterns?: number;
   readonly guardLanterns?: number;
   readonly decoysLeft?: number;
+  readonly guardLeapReady?: boolean;
   readonly turn?: number;
   readonly maxTurns?: number;
   readonly phase?: RoundPhase;
@@ -121,6 +122,7 @@ export function makeState(opts: MakeStateOptions = {}): GameState {
     pendingDecoys: opts.pendingDecoys ?? [],
     footprints: opts.footprints ?? [],
     earlyPingSent: opts.earlyPingSent ?? false,
+    guardLeapReady: opts.guardLeapReady ?? true,
     history: opts.history ?? [],
     result: opts.result ?? null,
   };

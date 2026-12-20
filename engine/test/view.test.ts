@@ -202,3 +202,37 @@ test('early ping reveals the sector only on the ping turn (S8)', () => {
   assert.equal((viewFor(later, 'guard', CFG) as GuardView).guard.earlyPing, null);
   assert.equal((viewFor(later, 'thief', CFG) as ThiefView).thief.heard, false);
 });
+
+test('Guard view exposes Leap readiness and landings; Thief sees them only while the Guard is visible', () => {
+  const state = makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 0, y: 8 } });
+  const guardView = viewFor(state, 'guard', CFG) as GuardView;
+  assert.equal(guardView.guard.leapReady, true);
+  // Straight leap landings are exposed; a chest tile is not walkable.
+  assert.ok(guardView.guard.leapReachable.some((c) => c.x === 2 && c.y === 4));
+  assert.ok(guardView.guard.leapReachable.some((c) => c.x === 4 && c.y === 2));
+  assert.ok(!guardView.guard.leapReachable.some((c) => c.x === 6 && c.y === 4)); // chest A
+  // `reachable` stays walk-only: Leap landings are not in it.
+  assert.ok(!guardView.reachable.some((c) => c.x === 2 && c.y === 4));
+  assert.ok(guardView.reachable.every((c) => Math.abs(c.x - 4) + Math.abs(c.y - 4) === 1));
+
+  // Hidden Guard: the Thief view carries no Leap information at all.
+  const hiddenThief = viewFor(state, 'thief', CFG) as ThiefView;
+  assert.equal(hiddenThief.opponent, null);
+  assert.ok(!JSON.stringify(hiddenThief).includes('leapReady'));
+
+  // Visible Guard (within visionBase): opponent.leapReady is exposed.
+  const visible = makeState({ guardPos: { x: 4, y: 4 }, thiefPos: { x: 4, y: 6 } });
+  const thiefView = viewFor(visible, 'thief', CFG) as ThiefView;
+  assert.equal(thiefView.opponent?.leapReady, true);
+
+  // After a Leap the Guard view reports recovering and no landings.
+  const leapt = resolveTurn(
+    state,
+    { type: 'wait' },
+    { type: 'move', path: [{ x: 3, y: 4 }, { x: 2, y: 4 }] },
+    CFG,
+  );
+  const gv2 = viewFor(leapt, 'guard', CFG) as GuardView;
+  assert.equal(gv2.guard.leapReady, false);
+  assert.deepEqual(gv2.guard.leapReachable, []);
+});

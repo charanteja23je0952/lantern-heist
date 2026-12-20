@@ -132,17 +132,37 @@ export function sanitizeAction(
     case 'move': {
       const path = candidate.path;
       if (!Array.isArray(path)) return WAIT_ACTION;
-      const maxSteps = role === 'thief' ? config.thiefSpeed : config.guardSpeed;
-      // Thief must take exactly thiefSpeed steps; Guard takes 1..guardSpeed steps.
+
+      // A Guard path longer than walking range is a Leap only when it is
+      // exactly guardLeapDistance steps; it must be a straight orthogonal
+      // line and Leap must be ready.
+      const isLeap =
+        role === 'guard' &&
+        config.guardLeapDistance > config.guardSpeed &&
+        path.length === config.guardLeapDistance;
+      const maxSteps = role === 'thief' ? config.thiefSpeed : isLeap ? config.guardLeapDistance : config.guardSpeed;
+      // Thief must take exactly thiefSpeed steps; Guard walks 1..guardSpeed steps.
       const minSteps = role === 'thief' ? config.thiefSpeed : 1;
       if (path.length < minSteps || path.length > maxSteps) return WAIT_ACTION;
+      if (isLeap && !state.guardLeapReady) return WAIT_ACTION;
 
       let prev = player.pos;
+      let stepX = 0;
+      let stepY = 0;
       const cleanPath: Coord[] = [];
-      for (const step of path) {
+      for (let i = 0; i < path.length; i++) {
+        const step = path[i];
         if (!isIntCoord(step)) return WAIT_ACTION;
         if (!isWalkable(state.tiles, step)) return WAIT_ACTION;
-        if (manhattan(prev, step) !== 1) return WAIT_ACTION;
+        const dx = step.x - prev.x;
+        const dy = step.y - prev.y;
+        if (Math.abs(dx) + Math.abs(dy) !== 1) return WAIT_ACTION;
+        if (isLeap) {
+          if (i === 0) {
+            stepX = dx;
+            stepY = dy;
+          } else if (dx !== stepX || dy !== stepY) return WAIT_ACTION;
+        }
         const cloned = cloneCoord(step);
         cleanPath.push(cloned);
         prev = cloned;
@@ -300,7 +320,19 @@ export function resolveTurn(
   const thiefTo =
     thiefAction.type === 'move' ? cloneCoord(thiefAction.path[thiefAction.path.length - 1]!) : cloneCoord(thiefFrom);
   const guardTo =
-    guardAction.type === 'move' ? cloneCoord(guardAction.path[guardAction.path.length - 1]!) : cloneCoord(guardFrom);
+    guardAction.type === 'move'
+      ? cloneCoord(guardAction.path[guardAction.path.length - 1]!)
+      : cloneCoord(guardFrom);
+
+  // A sanitized Guard move longer than walking range is a Leap: it was only
+  // accepted when Leap was ready, straight and obstacle-free. Every other
+  // action leaves Leap ready (walking, Lantern and Wait never consume it,
+  // and any completed recovery turn restores it).
+  const guardLeapt =
+    guardAction.type === 'move' &&
+    config.guardLeapDistance > config.guardSpeed &&
+    guardAction.path.length === config.guardLeapDistance;
+  const nextGuardLeapReady = !guardLeapt;
 
   const nextThiefPlayer = {
     ...state.players.thief,
@@ -336,6 +368,7 @@ export function resolveTurn(
       turn,
       phase: 'finished',
       players: { thief: nextThiefPlayer, guard: nextGuardPlayer },
+      guardLeapReady: nextGuardLeapReady,
       history: nextHistory,
       result: buildRoundResult(state, 'caught', state.players.guard.id, turn, null, nextHistory, config),
     };
@@ -410,6 +443,7 @@ export function resolveTurn(
       turn,
       phase: 'finished',
       players: { thief: nextThiefPlayer, guard: nextGuardPlayer },
+      guardLeapReady: nextGuardLeapReady,
       pick: nextPick,
       alarms: alarmsAfterWin,
       pendingDecoys: nextPendingDecoys,
@@ -492,6 +526,7 @@ export function resolveTurn(
       turn,
       phase: 'finished',
       players: { thief: nextThiefPlayer, guard: nextGuardPlayer },
+      guardLeapReady: nextGuardLeapReady,
       pick: nextPick,
       alarms: nextAlarms,
       pendingDecoys: nextPendingDecoys,
@@ -531,6 +566,7 @@ export function resolveTurn(
     turn: turn + 1,
     phase: 'active',
     players: { thief: nextThiefPlayer, guard: nextGuardPlayer },
+    guardLeapReady: nextGuardLeapReady,
     pick: nextPick,
     alarms: nextAlarms,
     pendingDecoys: nextPendingDecoys,

@@ -115,6 +115,7 @@ export function createRound(options: CreateRoundOptions): GameState {
     pendingDecoys: [],
     footprints: [],
     earlyPingSent: false,
+    guardLeapReady: true,
     history: [],
     result: null,
   };

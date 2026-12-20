@@ -4,8 +4,6 @@ export interface Settings {
   sound: boolean;
   /** Follow-camera that shows about 9x9 tiles (phone friendly). */
   zoom: boolean;
-  /** 8 second turn timer (T1). Turn it off for relaxed play. */
-  timer: boolean;
   role: 'thief' | 'guard';
   bot: string;
 }
@@ -18,7 +16,6 @@ function defaults(): Settings {
     reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     sound: true,
     zoom: false,
-    timer: true,
     role: 'thief',
     bot: 'responder',
   };

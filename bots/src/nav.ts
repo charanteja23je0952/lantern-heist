@@ -1,6 +1,7 @@
 import {
   DEFAULT_CONFIG,
   findPath,
+  leapPath,
   neighbours,
   type Action,
   type ChestPin,
@@ -61,6 +62,32 @@ export function pickTargetChest(
   return best ?? chests[0]!;
 }
 
+/** True when the first `n` steps of `path` continue the same orthogonal direction from `from`. */
+export function isStraightPrefix(from: Coord, path: readonly Coord[], n: number): boolean {
+  if (path.length < n) return false;
+  const dx = path[0]!.x - from.x;
+  const dy = path[0]!.y - from.y;
+  for (let i = 1; i < n; i++) {
+    if (path[i]!.x - path[i - 1]!.x !== dx || path[i]!.y - path[i - 1]!.y !== dy) return false;
+  }
+  return true;
+}
+
+/**
+ * This turn's action along a remembered path: a Leap when it is ready and the
+ * path's first guardLeapDistance steps run straight (a Leap is just a Guard
+ * `move` with a longer straight path), otherwise a walk of up to guardSpeed
+ * steps.
+ */
+export function prefixAction(from: Coord, path: readonly Coord[], leapReady: boolean): Action {
+  const n = DEFAULT_CONFIG.guardLeapDistance;
+  if (leapReady && isStraightPrefix(from, path, n)) {
+    return { type: 'move', path: [...path.slice(0, n)] };
+  }
+  const step = path.slice(0, DEFAULT_CONFIG.guardSpeed);
+  return step.length > 0 ? { type: 'move', path: [...step] } : { type: 'wait' };
+}
+
 /**
  * Shortest full path to any of `targets`, ignoring distance. Used when the bot
  * must keep walking toward a goal several turns away.
@@ -90,9 +117,19 @@ export function nearestPath(
  */
 export function randomAction(view: View, memory: FogMemory, rng: Rng, allowLantern: boolean): Action {
   const speed = view.role === 'thief' ? DEFAULT_CONFIG.thiefSpeed : DEFAULT_CONFIG.guardSpeed;
+  const leapReady = view.role === 'guard' && view.guard.leapReady;
   const moves: Action[] = [];
-  for (const target of rng.shuffle(view.reachable)) {
+  const targets =
+    view.role === 'guard' && leapReady ? [...view.reachable, ...view.guard.leapReachable] : view.reachable;
+  for (const target of rng.shuffle(targets)) {
     if (moves.length >= 4) break;
+    if (leapReady) {
+      const leap = leapPath(view.self.pos, target, DEFAULT_CONFIG.guardLeapDistance, (c) => memory.walkable(c));
+      if (leap !== null) {
+        moves.push({ type: 'move', path: leap });
+        continue;
+      }
+    }
     const step = stepAlong(memory, view.self.pos, target, speed);
     if (step !== null && step.length > 0) {
       moves.push({ type: 'move', path: step });

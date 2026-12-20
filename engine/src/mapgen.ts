@@ -9,8 +9,8 @@
  *   to keep minPickSquares per chest), Guard starts on the centre tile.
  * - M6: collect every open edge tile far enough from all chests' pick squares; the
  *   Thief start is drawn from them at random.
- * - M7: every pick square must be catchable within guardReachSteps of the centre,
- *   and each chest keeps a minimum safe distance.
+ * - M7: every chest keeps a minimum safe distance, and at least one pick
+ *   approach must be catchable within the Guard's Leap-aware turn reach.
  * - M8: one rng stream per seed makes generation fully deterministic.
  * - M9: after mapRetries failed candidates, fall back to a pre-validated
  *   obstacle-free layout; throw if even that cannot be built.
@@ -18,11 +18,12 @@
  * Pure TS: no DOM, no Node APIs.
  */
 
-import { DEFAULT_CONFIG, guardReachSteps, type GameConfig } from './config.js';
+import { DEFAULT_CONFIG, type GameConfig } from './config.js';
 import { chestPositions, LAYOUTS, TRANSFORMS, type ChestLayout } from './layouts.js';
 import {
   bfsDistances,
   coordKey,
+  guardTurnDistances,
   isWalkable,
   neighbours,
   type DistanceMap,
@@ -170,24 +171,45 @@ function openReachable(tiles: TileGrid, centre: Coord): { map: DistanceMap; coun
 }
 
 /**
- * M7: for every pick square P, cp(P) is the path distance from the centre to the
- * nearest open tile within grid distance 1 of P (P included). It must be at most
- * guardReachSteps, and each chest's smallest cp(P) must be at least 3.
+ * M7: each chest keeps a minimum safe distance (its smallest cp(P) >= 3), and
+ * at least one pick approach must be robustly catchable: some pick square P
+ * has a catch tile q (within grid distance 1 of P, P included) reachable from
+ * the centre within pickTurns - 1 informed moves in Leap-aware turns, from
+ * BOTH possible cooldown states (Leap ready and Leap recovering — the Guard
+ * may have Leapt on the alarm turn). The catch tile may differ between the
+ * two states, but the pick square must be the same. Other pick approaches
+ * may sit outside that reach.
  */
-function checkM7(tiles: TileGrid, chests: readonly Coord[], fromCentre: DistanceMap, reach: number): boolean {
+function checkM7(
+  tiles: TileGrid,
+  chests: readonly Coord[],
+  fromCentre: DistanceMap,
+  turnDistReady: DistanceMap,
+  turnDistRecovering: DistanceMap,
+  pickTurns: number,
+): boolean {
+  const budget = pickTurns - 1;
   for (const chest of chests) {
     const squares = pickSquares(tiles, chest);
     let chestMin = Number.POSITIVE_INFINITY;
+    let catchable = false;
     for (const p of squares) {
       let cp = Number.POSITIVE_INFINITY;
+      let readyOk = false;
+      let recoveringOk = false;
       for (const q of neighbours(p).concat([p])) {
         if (!isWalkable(tiles, q)) continue;
         const d = fromCentre.at(q);
         if (d >= 0 && d < cp) cp = d;
+        const tReady = turnDistReady.at(q);
+        if (tReady >= 0 && tReady <= budget) readyOk = true;
+        const tRec = turnDistRecovering.at(q);
+        if (tRec >= 0 && tRec <= budget) recoveringOk = true;
       }
-      if (!(cp <= reach)) return false;
+      if (readyOk && recoveringOk) catchable = true;
       if (cp < chestMin) chestMin = cp;
     }
+    if (!catchable) return false;
     if (!(chestMin >= 3)) return false;
   }
   return true;
@@ -241,8 +263,19 @@ function validateCandidate(candidate: Candidate, config: GameConfig): ValidMap |
   const squaresPerChest = chestCoords.map((c) => pickSquares(tiles, c));
   if (squaresPerChest.some((s) => s.length < config.minPickSquares)) return null;
 
-  // M7: Guard catch reach.
-  if (!checkM7(tiles, chestCoords, fromCentre, guardReachSteps(config))) return null;
+  // M7: Guard catch reach, with Leap availability and cooldown accounted for.
+  // Evaluate both cooldown states: the Guard may already be recovering when
+  // the alarm triggers (it could have Leapt on the same turn).
+  const walkable = (c: Coord) => isWalkable(tiles, c);
+  const turnDistReady = guardTurnDistances(walkable, centre, config.guardLeapDistance, config.guardLeapCooldownTurns, 0);
+  const turnDistRecovering = guardTurnDistances(
+    walkable,
+    centre,
+    config.guardLeapDistance,
+    config.guardLeapCooldownTurns,
+    config.guardLeapCooldownTurns,
+  );
+  if (!checkM7(tiles, chestCoords, fromCentre, turnDistReady, turnDistRecovering, config.pickTurns)) return null;
 
   // M6: enough valid Thief starts.
   const thiefStarts = thiefStartTiles(tiles, squaresPerChest, config);

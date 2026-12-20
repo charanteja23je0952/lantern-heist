@@ -42,7 +42,7 @@ npm run build
 ## Day 1 first-push checklist
 
 1. **A pushes to `main`:** root workspace files, `.gitignore`, folder skeleton, `engine/src/config.ts`, `engine/src/types.ts`, and `package-lock.json`.
-2. **A drops the rules spec** (export of Rules Spec v3.1) into `docs/` as `Lantern_Heist_Rules_Spec_v3_1.md`. `engine/src/config.ts` and `engine/src/types.ts` already follow v3.1; read `docs/contract.md` before changing either.
+2. **A drops the rules spec** (export of Rules Spec v3.2) into `docs/` as `Lantern_Heist_Rules_Spec_v3_2.md`. `engine/src/config.ts` and `engine/src/types.ts` already follow v3.2; read `docs/contract.md` before changing either.
 3. **B pushes right after to `main`:** `fixtures/*.json` matching `engine/src/types.ts` (see `fixtures/README.md`) and the Vite `client/` skeleton rendering one fixture. Once A's `viewFor` works, A replaces them with generated fixtures.
 4. Once both are on `main`, **do not change `engine/src/config.ts` or `engine/src/types.ts` without coordinating first.**
 
@@ -75,7 +75,7 @@ For a production bundle use `npm run build` (output in `client/dist/`) and `npm 
 3. A match is two rounds, and you swap roles between rounds. A tied match goes to sudden death. After each round you see the result and a replay with both paths and every alarm marked real or fake.
 
 - **Thief:** stand next to a chest and pick its lock for 4 turns in a row. You can place 2 decoy alarms and use 3 lanterns per round.
-- **Guard:** end a turn on or next to the Thief. You move up to 2 tiles a turn and have 5 lanterns. If 30 turns pass with no chest opened, the Guard wins.
+- **Guard:** end a turn on or next to the Thief. Both roles walk 1 tile a turn; the Guard can also **Leap** 2 tiles in a straight line once every other turn (cyan diamond tiles), and has 5 lanterns. If 30 turns pass with no chest opened, the Guard wins.
 - A lantern lets you see further, but your exact tile glows on your opponent's screen for that turn.
 - Terrain you have seen stays drawn dimly; what you see right now is bright. Chests are always shown.
 
@@ -83,8 +83,8 @@ For a production bundle use `npm run build` (output in `client/dist/`) and `npm 
 
 | Input | Action |
 | --- | --- |
-| Tap / click a lit tile | Plan a move |
-| `W A S D` or arrow keys | Plan a move step by step (up to your speed) |
+| Tap / click a lit tile | Plan a move (Guard: tap a cyan Leap landing to Leap) |
+| `W A S D` or arrow keys | Plan a move step by step (Guard: press the same direction twice to Leap) |
 | `Q` | Lantern |
 | `E` | Pick the lock (Thief, next to a chest) |
 | `1` `2` `3` | Decoy alarm at chest A / B / C (Thief) |
